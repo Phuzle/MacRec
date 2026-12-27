@@ -1,0 +1,73 @@
+name: Docs
+
+# Checks docs/site, the pages of the public docs at docs.phuzle.com/macrec. That folder
+# is published as content/docs/macrec in Phuzle/docs. That repository's workflow does
+# the work; it is pinned to a full commit, because its last job will hold our deploy key.
+#
+# Not on yet. The check job is off (if: false) until both of these are true:
+#   - content/sources.json in Phuzle/docs lists "macrec": { "repo": "Phuzle/MacRec" }.
+#     The reusable workflow refuses a slug that isn't listed, even with check-only.
+#   - every image the pages link to is in docs/site/images (web UI screenshots and
+#     the native menu, HUD and region picker). The check fails on a missing image.
+# Then delete the "if: false" line.
+#
+# Publishing is left out until the owner adds the deploy key. To turn it on, add the
+# secret DOCS_DEPLOY_KEY (private half of a deploy key with write access to
+# Phuzle/docs only), then uncomment the workflow_dispatch and workflow_call triggers
+# and the publish job below. By hand it would publish to the live site, unless
+# docs-branch names another branch of Phuzle/docs:
+#   gh workflow run docs.yml --ref v0.2.0 -f version=0.2.0
+on:
+  pull_request:
+    paths:
+      - docs/site/**
+      - .github/workflows/docs.yml
+  # workflow_dispatch:
+  #   inputs:
+  #     version:
+  #       description: "Version that the docs show, such as 0.2.0. Not older than the published one."
+  #       required: true
+  #       type: string
+  #     docs-branch:
+  #       description: "Branch of Phuzle/docs. main is the live site."
+  #       required: true
+  #       default: main
+  #       type: string
+  # workflow_call:
+  #   inputs:
+  #     version:
+  #       required: true
+  #       type: string
+  #     docs-branch:
+  #       required: true
+  #       type: string
+  #   secrets:
+  #     # Not required: without it only this workflow fails, not the release.
+  #     DOCS_DEPLOY_KEY:
+  #       required: false
+
+permissions: {}
+
+jobs:
+  check:
+    if: false
+    permissions:
+      contents: read
+    uses: Phuzle/docs/.github/workflows/publish.yml@db0048d86f467cae54bfe364fe124349e5d11226
+    with:
+      slug: macrec
+      path: docs/site
+      check-only: true
+
+  # publish:
+  #   if: github.event_name != 'pull_request'
+  #   permissions:
+  #     contents: read
+  #   uses: Phuzle/docs/.github/workflows/publish.yml@db0048d86f467cae54bfe364fe124349e5d11226
+  #   with:
+  #     slug: macrec
+  #     path: docs/site
+  #     version: ${{ inputs.version }}
+  #     docs-branch: ${{ inputs.docs-branch }}
+  #   secrets:
+  #     deploy-key: ${{ secrets.DOCS_DEPLOY_KEY }}

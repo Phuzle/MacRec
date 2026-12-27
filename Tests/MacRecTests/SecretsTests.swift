@@ -52,10 +52,12 @@ import Testing
 
     @Test func saveAfterFailedReadStillFailingWritesNothing() {
         var writes = 0
-        #expect(throws: Locked.self) {
-            try SecretsVault.commit(old: Secrets(), new: Secrets(s3Secret: "new"), readable: false, service: "test",
-                                    readStored: { _ in throw Locked() }, store: { _, _ in writes += 1 })
-        }
+        do {
+            _ = try SecretsVault.commit(old: Secrets(), new: Secrets(s3Secret: "new"), readable: false, service: "test",
+                                        readStored: { _ in throw Locked() }, store: { _, _ in writes += 1 })
+            Issue.record("saved although the Keychain still couldn't be read")
+        } catch is Locked {
+        } catch { Issue.record("wrong error \(error)") }
         #expect(writes == 0)
     }
 

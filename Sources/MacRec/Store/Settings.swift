@@ -273,8 +273,8 @@ enum SecretsVault {
     /// an error (locked keychain, Deny) is not, and then nothing is written: writing would replace the stored item
     /// with what little is known here, losing the other secrets.
     static func loadMigratingChecked(file: URL = legacyFile, service: String = Profile.keychainService,
-                                     readStored: (String) throws -> Secrets? = { try read(service: $0) },
-                                     store: (Secrets, String) throws -> Void = { try save($0, service: $1) })
+                                     readStored: (String) throws -> Secrets? = { try SecretsVault.read(service: $0) },
+                                     store: (Secrets, String) throws -> Void = { try SecretsVault.save($0, service: $1) })
         -> (secrets: Secrets, readable: Bool) {
         let stored: Secrets?, readable: Bool
         do { stored = try readStored(service); readable = true }
@@ -305,8 +305,8 @@ enum SecretsVault {
     /// Saves a change from `old` to `new`. If the item couldn't be read at launch (`readable` false), it is read now
     /// and only the fields this change touched are applied to it, so the others survive. Returns what was saved.
     static func commit(old: Secrets, new: Secrets, readable: Bool, service: String = Profile.keychainService,
-                       readStored: (String) throws -> Secrets? = { try read(service: $0) },
-                       store: (Secrets, String) throws -> Void = { try save($0, service: $1) }) throws -> Secrets {
+                       readStored: (String) throws -> Secrets? = { try SecretsVault.read(service: $0) },
+                       store: (Secrets, String) throws -> Void = { try SecretsVault.save($0, service: $1) }) throws -> Secrets {
         let target = readable ? new : merge(stored: try readStored(service) ?? Secrets(), old: old, new: new)
         try store(target, service)
         return target

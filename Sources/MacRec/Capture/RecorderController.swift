@@ -215,6 +215,17 @@ final class RecorderController: ObservableObject {
             teardown(); return
         }
         engineLive = true
+        // The mic menus stayed live while the engine started (engineLive false), so they changed the settings, not
+        // the capture: catch the capture up, or "Off" in that gap would record the mic anyway.
+        if eng.hasMicTrack {
+            if !store.s.recordMic {
+                micMuted = true
+                eng.setMicMuted(true)
+            } else if store.s.micDeviceId != settings.micDeviceId {
+                let id = store.s.micDeviceId
+                Task { do { try await eng.switchMicrophone(to: id) } catch { lastError = "Couldn't switch the microphone: \(error.localizedDescription)" } }
+            }
+        }
         current = (UUID(), folder, displayFrame ?? .zero)
         if case .window(let w) = source { cursor.start(windowID: w.windowID) } else { cursor.start() }
         accumulated = 0; runningSince = Date(); elapsed = 0

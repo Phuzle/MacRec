@@ -79,7 +79,8 @@ struct AppSettings: Codable, Equatable {
     @DefaultFalse var liveCleanMic = false   // extra live-cleaned mic track in the raw recording
     @DefaultFalse var zoomOnlyBursts = false   // only zoom when several clicks happen close together
     var exportProfile: ExportProfile = .share
-    var rnnoiseModelPath = ""   // optional .rnnn model for ffmpeg arnndn (better denoise)
+    var rnnoiseModelPath = ""   // optional .rnnn model for ffmpeg arnndn; blank = the bundled sh.rnnn
+    @DefaultFalse var rnnoiseEnabled = false   // "RNNoise (experimental)": arnndn can produce NaN audio, so off by default
 
     // Upload
     var autoUpload = false
@@ -165,7 +166,10 @@ final class SettingsStore: ObservableObject {
     @Published var secrets: Secrets { didSet { saveSecrets() } }
 
     private init() {
-        if let d = UserDefaults.standard.data(forKey: key), let v = try? JSONDecoder().decode(AppSettings.self, from: d) {
+        if let d = UserDefaults.standard.data(forKey: key), var v = try? JSONDecoder().decode(AppSettings.self, from: d) {
+            // Before 0.1.0, arnndn ran only when a model path was set. Saved settings with a path and no switch keep RNNoise on.
+            let saved = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+            if saved?["rnnoiseEnabled"] == nil, !v.rnnoiseModelPath.isEmpty { v.rnnoiseEnabled = true }
             s = v
         } else { s = AppSettings() }
         if let d = try? Data(contentsOf: Paths.support.appendingPathComponent("secrets.json")),

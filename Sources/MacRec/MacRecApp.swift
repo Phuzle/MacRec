@@ -70,10 +70,8 @@ struct MenuBarLabel: View {
     @ViewBuilder private var label: some View {
         switch ctl.state {
         case .recording, .paused:
-            HStack(spacing: 4) {
-                Image(systemName: ctl.state == .paused ? "pause.circle.fill" : "record.circle.fill")
-                Text(ctl.elapsedText).monospacedDigit()
-            }
+            // No time here: MenuBarExtra labels ignore .monospacedDigit(), so the width jumped every second (phase 1 brings it back).
+            Image(systemName: ctl.state == .paused ? "pause.circle.fill" : "record.circle.fill")
         default:
             Image(systemName: "record.circle")
         }

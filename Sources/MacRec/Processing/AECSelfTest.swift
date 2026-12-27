@@ -45,15 +45,21 @@ enum AECSelfTest {
     }
 
     /// MacRec --process-test <folderName>   (folder under ~/Movies/MacRec containing raw.mov with system+mic tracks)
+    /// MACREC_RNNOISE=1 turns RNNoise on; MACREC_RNNOISE_MODEL=<path.rnnn> sets the model (needed outside the app bundle).
     static func processTest(folder: String) async {
         var rec = Recording(title: "t", folder: folder, rawFile: "raw.mov", duration: 24)
         rec.hasSystem = true; rec.hasMic = true
         var st = AppSettings(); st.autoZoom = false
+        let env = ProcessInfo.processInfo.environment
+        st.rnnoiseEnabled = env["MACREC_RNNOISE"] == "1"
+        st.rnnoiseModelPath = env["MACREC_RNNOISE_MODEL"] ?? ""
+        print("rnnoise:", Processor.rnnoiseModel(st) ?? "off")
         do {
             let aec = try await Processor.cancelEcho(rec: rec) { _ in }
             print("aec:", aec?.note ?? "none (no echo detected)")
-            let f = try await Processor.run(rec: rec, settings: st, micOverride: aec?.url) { _ in }
-            print("processed:", rec.dir.appendingPathComponent(f).path)
+            let out = try await Processor.run(rec: rec, settings: st, micOverride: aec?.url) { _ in }
+            if out.rnnoiseSkipped { print("note:", Processor.rnnoiseSkippedNote) }
+            print("processed:", rec.dir.appendingPathComponent(out.file).path)
         } catch { print("failed:", error) }
     }
 }

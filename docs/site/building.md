@@ -11,6 +11,7 @@ This page is for people who work on MacRec. To use it, [install it with Homebrew
 - Xcode, or the Xcode command line tools, with Swift 6
 - ffmpeg: `brew install ffmpeg`
 - [Bun](https://bun.sh), to build the web UI in `web/`: `brew install oven-sh/bun/bun`
+- Node 22.19 or newer, for the web tests only (`bun run test` runs Vitest on Node; older Node can't start its workers)
 
 ## Build and run
 

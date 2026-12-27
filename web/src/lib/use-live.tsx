@@ -3,6 +3,7 @@ import { toast } from "sonner"
 
 import {
   api,
+  ApiError,
   eventNames,
   eventsUrl,
   type EventMap,
@@ -127,16 +128,33 @@ export function LiveProvider({
   }, [])
   React.useEffect(() => watchBusy(() => reportBusy()), [reportBusy])
 
+  // Reads the library and the settings. A failed read is tried again (2 s,
+  // doubling to 30 s), else one bad answer leaves the pages loading for good.
+  // Signed out (401) stops: the sign-in page takes over.
+  const retry = React.useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined
+  )
   const reload = React.useCallback(() => {
-    api.library().then(
-      (r) => dispatch({ type: "library", items: r.items }),
-      () => {}
-    )
-    api.settings().then(
-      (s) => dispatch({ type: "settings-loaded", settings: s }),
-      () => {}
-    )
+    clearTimeout(retry.current)
+    const attempt = (delay: number) => {
+      Promise.all([
+        api
+          .library()
+          .then((r) => dispatch({ type: "library", items: r.items })),
+        api
+          .settings()
+          .then((s) => dispatch({ type: "settings-loaded", settings: s })),
+      ]).catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 401) return
+        retry.current = setTimeout(
+          () => attempt(Math.min(delay * 2, 30_000)),
+          delay
+        )
+      })
+    }
+    attempt(2000)
   }, [])
+  React.useEffect(() => () => clearTimeout(retry.current), [])
 
   useEventStream(
     eventsUrl(),

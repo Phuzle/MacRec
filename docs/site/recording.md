@@ -114,7 +114,7 @@ The bubble is part of display and region recordings. A window recording only has
 
 ## Audio tracks
 
-MacRec records the system audio and your microphone as separate tracks. That way the voice can be cleaned without changing the sound of a video you play, and echo from your speakers can be taken out. The export mixes them into one track. See [Processing](processing.md).
+MacRec records the system audio and your microphone as separate tracks. That way the voice can be cleaned without changing the sound of a video you play, and echo from your speakers can be taken out. The export mixes them into one track, or keeps them as two if you turn off **Mix into one track**. See [Processing](processing.md#one-track-or-two).
 
 If you turn on **Also save a live-cleaned mic track** in Settings › Audio, the raw recording also gets a third track: the mic, cleaned while you record.
 

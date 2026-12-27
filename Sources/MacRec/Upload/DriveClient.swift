@@ -14,7 +14,8 @@ final class DriveClient: Uploader, RemoteStorage, @unchecked Sendable {
     let folderID: String
     let shareAnyone: Bool
     let onNewRefreshToken: @Sendable (String) -> Void
-    private var access: (token: String, exp: Date)?
+    private var access: (token: String, exp: Date)?   // guarded by accessLock (several streams can ask at once)
+    private let accessLock = NSLock()
     private let session = URLSession(configuration: .ephemeral)
 
     init(clientID: String, clientSecret: String, refreshToken: String, folderID: String, shareAnyone: Bool,
@@ -57,7 +58,7 @@ final class DriveClient: Uploader, RemoteStorage, @unchecked Sendable {
     }
 
     private func token() async throws -> String {
-        if let a = access, a.exp > Date().addingTimeInterval(60) { return a.token }
+        if let a = accessLock.withLock({ access }), a.exp > Date().addingTimeInterval(60) { return a.token }
         guard !refreshToken.isEmpty else { throw UploadError.config("Not signed in to Google Drive") }
         var req = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
         req.httpMethod = "POST"
@@ -66,7 +67,8 @@ final class DriveClient: Uploader, RemoteStorage, @unchecked Sendable {
         let (d, r) = try await session.data(for: req)
         guard (r as! HTTPURLResponse).statusCode == 200, let j = try JSONSerialization.jsonObject(with: d) as? [String: Any],
               let t = j["access_token"] as? String else { throw UploadError.http((r as! HTTPURLResponse).statusCode, String(data: d, encoding: .utf8) ?? "") }
-        access = (t, Date().addingTimeInterval((j["expires_in"] as? Double) ?? 3000))
+        let fresh = (token: t, exp: Date().addingTimeInterval((j["expires_in"] as? Double) ?? 3000))
+        accessLock.withLock { access = fresh }
         return t
     }
 

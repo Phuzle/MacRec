@@ -150,6 +150,17 @@ struct Secrets: Codable, Equatable {
     var s3Secret = ""
     var driveClientSecret = ""
     var driveRefreshToken = ""
+
+    init(s3Secret: String = "", driveClientSecret: String = "", driveRefreshToken: String = "") {
+        self.s3Secret = s3Secret; self.driveClientSecret = driveClientSecret; self.driveRefreshToken = driveRefreshToken
+    }
+    /// A missing key reads as "" (an item written by another version still loads).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        s3Secret = try c.decodeIfPresent(String.self, forKey: .s3Secret) ?? ""
+        driveClientSecret = try c.decodeIfPresent(String.self, forKey: .driveClientSecret) ?? ""
+        driveRefreshToken = try c.decodeIfPresent(String.self, forKey: .driveRefreshToken) ?? ""
+    }
 }
 
 /// `MACREC_PROFILE=<name>` (development and testing): keep settings, the library, and Keychain secrets apart from
@@ -206,9 +217,15 @@ final class SettingsStore: ObservableObject {
 
     @Published var s: AppSettings { didSet { if s != oldValue { save() } } }
     /// Kept in the Keychain (one item, so a re-signed build asks at most once). Never sent by the API.
-    @Published var secrets: Secrets { didSet { if secrets != oldValue { saveSecrets() } } }
+    /// Prefer `updateSecrets`, which says when the Keychain refused; a plain assignment saves too, and puts the
+    /// old value back (with `secretsError`) if the write fails.
+    @Published var secrets: Secrets { didSet { if !quiet, secrets != oldValue { commitSecrets(old: oldValue) } } }
     /// Set when the last Keychain write failed, so Settings can say so.
     @Published private(set) var secretsError: String?
+    /// False when the Keychain item couldn't be read at launch (locked keychain, Deny on the prompt). Until a read
+    /// works, the in-memory secrets may be missing some, so a save reads the item first and changes only its own field.
+    private var secretsReadable = true
+    private var quiet = false
 
     private init() {
         if let d = Profile.defaults.data(forKey: key), var v = try? JSONDecoder().decode(AppSettings.self, from: d) {
@@ -217,15 +234,39 @@ final class SettingsStore: ObservableObject {
             if saved?["rnnoiseEnabled"] == nil, !v.rnnoiseModelPath.isEmpty { v.rnnoiseEnabled = true }
             s = v
         } else { s = AppSettings() }
-        secrets = SecretsVault.loadMigrating()
+        let loaded = SecretsVault.loadMigratingChecked()
+        secrets = loaded.secrets
+        secretsReadable = loaded.readable
     }
 
     private func save() {
         if let d = try? JSONEncoder().encode(s) { Profile.defaults.set(d, forKey: key) }
     }
-    private func saveSecrets() {
-        do { try SecretsVault.save(secrets); secretsError = nil }
-        catch { secretsError = error.localizedDescription }
+    struct SecretsFailure: LocalizedError { let errorDescription: String? }
+
+    /// Changes the secrets and saves them in the Keychain; throws (and keeps the old ones) if it refuses.
+    func updateSecrets(_ change: (inout Secrets) -> Void) throws {
+        var new = secrets
+        change(&new)
+        guard new != secrets else { return }
+        let old = secrets
+        setQuietly(new)
+        commitSecrets(old: old)
+        if let e = secretsError { throw SecretsFailure(errorDescription: e) }
+    }
+
+    private func setQuietly(_ v: Secrets) { quiet = true; secrets = v; quiet = false }
+
+    private func commitSecrets(old: Secrets) {
+        do {
+            let saved = try SecretsVault.commit(old: old, new: secrets, readable: secretsReadable)
+            secretsReadable = true
+            secretsError = nil
+            if saved != secrets { setQuietly(saved) }   // picked up the fields the launch read missed
+        } catch {
+            secretsError = error.localizedDescription
+            setQuietly(old)   // memory says what the Keychain has, and a retry of the same value saves again
+        }
     }
 }
 
@@ -236,27 +277,86 @@ enum SecretsVault {
     static var legacyFile: URL { Paths.support.appendingPathComponent("secrets.json") }
 
     static func loadMigrating(file: URL = legacyFile, service: String = Profile.keychainService) -> Secrets {
-        if let d = try? Data(contentsOf: file), let legacy = try? JSONDecoder().decode(Secrets.self, from: d) {
-            // Anything already in the Keychain wins only where the file has nothing.
-            var merged = (try? read(service: service)) ?? Secrets()
-            if !legacy.s3Secret.isEmpty { merged.s3Secret = legacy.s3Secret }
-            if !legacy.driveClientSecret.isEmpty { merged.driveClientSecret = legacy.driveClientSecret }
-            if !legacy.driveRefreshToken.isEmpty { merged.driveRefreshToken = legacy.driveRefreshToken }
-            do {
-                try save(merged, service: service)
-                guard (try? read(service: service)) == merged else { return merged }   // keep the file unless it reads back
-                try? FileManager.default.removeItem(at: file)
-            } catch {
-                NSLog("MacRec: couldn't move secrets to the Keychain, keeping secrets.json: \(error.localizedDescription)")
-            }
-            return merged
-        }
-        return (try? read(service: service)) ?? Secrets()
+        loadMigratingChecked(file: file, service: service).secrets
     }
 
+    /// The saved secrets, and whether the Keychain item could be read. "No item" is readable (nothing saved yet);
+    /// an error (locked keychain, Deny) is not, and then nothing is written: writing would replace the stored item
+    /// with what little is known here, losing the other secrets.
+    static func loadMigratingChecked(file: URL = legacyFile, service: String = Profile.keychainService,
+                                     readStored: (String) throws -> Secrets? = { try SecretsVault.read(service: $0) },
+                                     store: (Secrets, String) throws -> Void = { try SecretsVault.save($0, service: $1) })
+        -> (secrets: Secrets, readable: Bool) {
+        let stored: Secrets?, readable: Bool
+        do { stored = try readStored(service); readable = true }
+        catch {
+            NSLog("MacRec: couldn't read the secrets from the Keychain: \(error.localizedDescription)")
+            stored = nil; readable = false
+        }
+        guard let legacy = legacy(at: file) else { return (stored ?? Secrets(), readable) }
+        let merged = overlay(legacy, on: stored ?? Secrets())
+        // Couldn't read the Keychain: use the file's secrets for now and keep the file. The first save that can read
+        // the Keychain moves them (commit), so the file can't later bring back secrets older than that save.
+        guard readable else { return (merged, false) }
+        do {
+            try store(merged, service)
+            if (try? readStored(service)) == merged { try? FileManager.default.removeItem(at: file) }   // keep the file unless it reads back
+        } catch {
+            NSLog("MacRec: couldn't move secrets to the Keychain, keeping secrets.json: \(error.localizedDescription)")
+        }
+        return (merged, true)
+    }
+
+    /// The secrets in a pre-0.2 `secrets.json`, if there is one.
+    static func legacy(at file: URL) -> Secrets? {
+        guard let d = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode(Secrets.self, from: d)
+    }
+
+    /// `base` with the legacy file's secrets over it: what's in the Keychain wins only where the file has nothing.
+    static func overlay(_ legacy: Secrets, on base: Secrets) -> Secrets {
+        var r = base
+        if !legacy.s3Secret.isEmpty { r.s3Secret = legacy.s3Secret }
+        if !legacy.driveClientSecret.isEmpty { r.driveClientSecret = legacy.driveClientSecret }
+        if !legacy.driveRefreshToken.isEmpty { r.driveRefreshToken = legacy.driveRefreshToken }
+        return r
+    }
+
+    /// Saves a change from `old` to `new`. If the item couldn't be read at launch (`readable` false), it is read now,
+    /// with a legacy `secrets.json` moved in as at launch, and only the fields this change touched are applied to it,
+    /// so the others survive. Returns what was saved.
+    static func commit(old: Secrets, new: Secrets, readable: Bool, service: String = Profile.keychainService,
+                       file: URL = legacyFile,
+                       readStored: (String) throws -> Secrets? = { try SecretsVault.read(service: $0) },
+                       store: (Secrets, String) throws -> Void = { try SecretsVault.save($0, service: $1) }) throws -> Secrets {
+        if readable { try store(new, service); return new }
+        let legacy = legacy(at: file)
+        var base = try readStored(service) ?? Secrets()
+        if let legacy { base = overlay(legacy, on: base) }
+        let target = merge(stored: base, old: old, new: new)
+        try store(target, service)
+        if legacy != nil, (try? readStored(service)) == target { try? FileManager.default.removeItem(at: file) }
+        return target
+    }
+
+    /// `stored` with the fields that differ between `old` and `new` set to `new`'s.
+    static func merge(stored: Secrets, old: Secrets, new: Secrets) -> Secrets {
+        var r = stored
+        if new.s3Secret != old.s3Secret { r.s3Secret = new.s3Secret }
+        if new.driveClientSecret != old.driveClientSecret { r.driveClientSecret = new.driveClientSecret }
+        if new.driveRefreshToken != old.driveRefreshToken { r.driveRefreshToken = new.driveRefreshToken }
+        return r
+    }
+
+    /// Throws only when the Keychain can't be read. An item that isn't valid JSON counts as no item: the next save
+    /// replaces it, instead of every save failing on it.
     static func read(service: String = Profile.keychainService) throws -> Secrets? {
         guard let d = try Keychain.get(service: service, account: account) else { return nil }
-        return try JSONDecoder().decode(Secrets.self, from: d)
+        do { return try JSONDecoder().decode(Secrets.self, from: d) }
+        catch {
+            NSLog("MacRec: the Keychain item with the secrets isn't readable JSON, ignoring it: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     static func save(_ s: Secrets, service: String = Profile.keychainService) throws {

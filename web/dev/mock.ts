@@ -383,7 +383,8 @@ function upload(r: Recording, destinations: Destination[] | undefined) {
       status: "uploaded",
       progress: 1,
       links,
-      shareLink: (from && links[from]) ?? links.s3 ?? links.drive ?? null,
+      // Like the app: no choice saved copies the first destination, Drive before S3.
+      shareLink: (from && links[from]) ?? links.drive ?? links.s3 ?? null,
     })
   })
 }

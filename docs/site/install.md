@@ -65,4 +65,4 @@ brew uninstall --zap --cask macrec
 
 `--zap` deletes `~/Library/Application Support/MacRec` and MacRec's preferences. It does not delete your recordings or anything you uploaded.
 
-Your S3 secret key and Google Drive sign-in are kept in your login Keychain, and `--zap` leaves them there. To remove them, open Keychain Access, search for **MacRec upload credentials**, and delete that item.
+Your S3 secret key and Google Drive sign-in are kept in your login Keychain, as one item named **MacRec upload credentials**. `--zap` deletes it too. If you uninstalled without `--zap`, open Keychain Access, search for **MacRec upload credentials**, and delete that item.

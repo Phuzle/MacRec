@@ -62,8 +62,8 @@ Open Settings from the menu with **Settings…** (**⌘,**). It opens in a new t
 | RNNoise (experimental) | Off | A stronger noise filter that can fail on some recordings. See [RNNoise](processing.md#rnnoise-experimental). |
 | RNNoise model | empty | Path to an `.rnnn` file. Empty uses the model that comes with MacRec. |
 | Even loudness | On | Brings the audio to −16 LUFS |
-| Trim long silences | Off | Removes long pauses from the audio only. See [Loudness and silence](processing.md#loudness-and-silence). |
-| Mix into one track | On | Not used yet: the export always has one mixed track. |
+| Trim long silences | Off | Cuts pauses longer than 1.5 s from the video and the audio together. See [Loudness and silence](processing.md#loudness-and-silence). |
+| Mix into one track | On | Mixes your voice and the system audio into one track. Off exports them as two tracks, Voice and System audio. See [One track or two](processing.md#one-track-or-two). |
 
 ## Auto-zoom
 

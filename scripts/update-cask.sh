@@ -15,7 +15,7 @@ cask "macrec" do
   url "https://github.com/Phuzle/MacRec/releases/download/v#{version}/MacRec-#{version}.zip"
   name "MacRec"
   desc "Screen recorder with separate mic and system audio tracks and auto-zoom"
-  homepage "https://docs.phuzle.com/macrec"
+  homepage "https://github.com/Phuzle/MacRec"
 
   depends_on formula: "ffmpeg"
   depends_on macos: :sequoia
@@ -30,10 +30,16 @@ cask "macrec" do
 
   uninstall quit: "dev.phuzle.MacRec"
 
-  zap trash: [
-    "~/Library/Application Support/MacRec",
-    "~/Library/Preferences/dev.phuzle.MacRec.plist",
-  ]
+  # The S3 secret and the Google Drive sign-in are one login Keychain item. Not there is fine.
+  zap script: {
+        executable:   "/usr/bin/security",
+        args:         ["delete-generic-password", "-s", "dev.phuzle.MacRec", "-a", "secrets"],
+        must_succeed: false,
+      },
+      trash:  [
+        "~/Library/Application Support/MacRec",
+        "~/Library/Preferences/dev.phuzle.MacRec.plist",
+      ]
 end
 RUBY
 echo "$out -> $version"

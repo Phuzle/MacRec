@@ -21,14 +21,22 @@ enum WebUI {
             case .success(let port):
                 // A page is already open and idle: it goes there, and its tab comes forward, instead of a new tab.
                 if reuse {
+                    // One at a time: a second click while the first waits for the page (up to 1.5 s for a closed
+                    // tab) would pick the same page and open a second tab. A click for the same page is the same
+                    // request; one for another page runs after it.
+                    if let current = opening {
+                        if path != current { queued = path }
+                        return
+                    }
+                    opening = path
                     Task { @MainActor in
-                        let target = AccessControl.safeNext(path)
-                        if let nonce = await WebServer.shared.hub.navigateNewestPage(path: target) {
-                            if printOnly { print("MacRec would reuse the open page: \(path)"); fflush(stdout) }
-                            else { BrowserTab.bringForward(marker: "#macrec-\(nonce)") }
-                        } else {
-                            openNewTab(port: port, path: path)
+                        await reuseOrOpen(port: port, path: path)
+                        while let next = queued {
+                            queued = nil
+                            opening = next
+                            await reuseOrOpen(port: port, path: next)
                         }
+                        opening = nil
                     }
                     return
                 }
@@ -36,6 +44,19 @@ enum WebUI {
             case .failure(let f):
                 if printOnly { print("MacRec couldn't open \(path): \(f.reason)"); fflush(stdout) } else { showFailure(f.reason) }
             }
+        }
+    }
+
+    /// The page being opened (reused or in a new tab) and the next one asked for meanwhile.
+    private static var opening: String?
+    private static var queued: String?
+
+    private static func reuseOrOpen(port: Int, path: String) async {
+        if let nonce = await WebServer.shared.hub.navigateNewestPage(path: AccessControl.safeNext(path)) {
+            if printOnly { print("MacRec would reuse the open page: \(path)"); fflush(stdout) }
+            else { BrowserTab.bringForward(marker: "#macrec-\(nonce)") }
+        } else {
+            openNewTab(port: port, path: path)
         }
     }
 

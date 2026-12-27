@@ -106,7 +106,6 @@ final class Library: ObservableObject {
         items[i].progress = p
     }
     func rename(_ id: UUID, to t: String) { let v = t.trimmingCharacters(in: .whitespaces); if !v.isEmpty { update(id) { $0.title = v } } }
-    func toggleStar(_ id: UUID) { update(id) { $0.starred = ($0.starred == true) ? nil : true } }
     func get(_ id: UUID) -> Recording? { items.first { $0.id == id } }
     func delete(_ id: UUID) {
         guard let r = get(id) else { return }

@@ -113,4 +113,35 @@ import HTTPTypes
         #expect(FileManager.default.fileExists(atPath: after.rawURL.path), "local files are kept")
         #expect(lib.get(cloudOnly.id) != nil)
     }
+
+    /// Open MacRec, Settings… and the first-run Welcome: each sign-in link lands on its web UI page, signed in.
+    @MainActor @Test func appRouterLinksSignInToTheirPages() async throws {
+        #expect(AppRouter.Page.library.path == "/")
+        #expect(AppRouter.Page.settings.path == "/settings")
+        #expect(AppRouter.Page.welcome.path == "/welcome")
+        let id = UUID()
+        #expect(AppRouter.Page.recording(id).path == "/recordings/\(id.uuidString.lowercased())")
+
+        let web = try Self.webDir()
+        defer { try? FileManager.default.removeItem(at: web) }
+        let access = AccessControl(port: 7341, extraHosts: ["localhost"])
+        let pages: [AppRouter.Page] = [.library, .settings, .welcome, .recording(id)]
+        let links = try pages.map { p in
+            let u = try #require(WebUI.signInURL(port: 7341, path: p.path, access: access))
+            #expect(u.host == "127.0.0.1" && u.port == 7341 && u.path == "/auth")
+            return (p.path, u.path + "?" + (u.query ?? ""))
+        }
+        try await Self.app(access, web: web).test(.router) { client in
+            for (path, link) in links {
+                let r = try await client.execute(uri: link, method: .get)
+                #expect(r.status == .found, "\(path)")
+                #expect(r.headers[.location] == path)
+                let set = try #require(r.headers[.setCookie])
+                let cookie = String(set.split(separator: ";")[0])
+                let page = try await client.execute(uri: path, method: .get, headers: [.cookie: cookie])
+                #expect(page.status == .ok, "\(path)")
+                #expect(String(buffer: page.body) == "<html>app</html>")
+            }
+        }
+    }
 }

@@ -182,7 +182,6 @@ enum Paths {
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }
-    static var recordingsDisplay: String { recordings.path.replacingOccurrences(of: NSHomeDirectory(), with: "~") }
     static var hasCustomRecordings: Bool { Profile.defaults.string(forKey: folderKey) != nil }
 
     /// Sets where new recordings go (nil = the default). The folder is created if needed and must be writable.

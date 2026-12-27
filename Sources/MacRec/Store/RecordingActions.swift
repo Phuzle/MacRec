@@ -3,7 +3,7 @@ import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// What a recording knows about its files on this Mac. Shared by the library window and the API.
+/// What a recording knows about its files on this Mac. Used by the API and the menu bar menu.
 extension Recording {
     var hasFinalFile: Bool { processedURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
     var hasRawFile: Bool { FileManager.default.fileExists(atPath: rawURL.path) }
@@ -48,9 +48,33 @@ enum RecordingActions {
         guard rec.hasLocalFile else { throw Failure("This recording isn't on this Mac.") }
         NSWorkspace.shared.activateFileViewerSelecting([rec.bestURL])
     }
+
+    /// The extra live-cleaned mic track in raw.mov ("Live-clean mic" in Settings), if it has one: its audio track index.
+    /// Moved from the old SwiftUI library window. The web UI has no button for it yet.
+    static func liveMicTrack(_ rec: Recording) async -> Int? {
+        let expected = (rec.hasSystem ? 1 : 0) + (rec.hasMic ? 1 : 0)
+        guard rec.hasMic, let tracks = try? await AVURLAsset(url: rec.rawURL).loadTracks(withMediaType: .audio),
+              tracks.count > expected else { return nil }
+        return tracks.count - 1
+    }
+
+    /// Writes the live-cleaned mic track to mic-live-cleaned.m4a next to the recording and returns its URL.
+    static func exportLiveMic(_ rec: Recording, track: Int) async throws -> URL {
+        guard let ff = FFmpeg.path else { throw Failure("ffmpeg isn't installed. Install it with: brew install ffmpeg") }
+        let src = rec.rawURL, dst = rec.dir.appendingPathComponent("mic-live-cleaned.m4a")
+        let status: Int32 = try await Task.detached {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: ff)
+            p.arguments = ["-y", "-hide_banner", "-loglevel", "error", "-i", src.path, "-map", "0:a:\(track)", "-c:a", "aac", "-b:a", "192k", dst.path]
+            try p.run(); p.waitUntilExit()
+            return p.terminationStatus
+        }.value
+        guard status == 0 else { throw Failure("Couldn't extract the live-cleaned mic track.") }
+        return dst
+    }
 }
 
-/// The recordings and support folders: choosing and showing them. Settings and the API share this.
+/// The recordings and support folders: choosing and showing them (`/api/folders/...`).
 @MainActor
 enum FolderActions {
     /// The native folder picker, in front of other apps. Returns the chosen path (already saved as the

@@ -16,7 +16,10 @@ final class WebServer: ObservableObject {
     let access: AccessControl
     private var task: Task<Void, Never>?
     private var bridge: EventBridge?
-    private var whenReady: [(Int) -> Void] = []
+    private var whenReady: [(Result<Int, StartFailure>) -> Void] = []
+
+    /// Why the server isn't listening, for the alert the app shows instead of a page.
+    struct StartFailure: Error { let reason: String }
 
     private init() {
         var dev: String?
@@ -28,6 +31,7 @@ final class WebServer: ObservableObject {
 
     func start() {
         guard task == nil else { return }
+        failure = nil
         let bridge = EventBridge(hub: hub)
         bridge.start()
         self.bridge = bridge
@@ -38,25 +42,37 @@ final class WebServer: ObservableObject {
                 let started = await Self.run(port: p, access: access, hub: hub, assets: assets)
                 if started { return }
             }
-            await MainActor.run { WebServer.shared.failure = "No free port between \(Self.ports.lowerBound) and \(Self.ports.upperBound)" }
+            await MainActor.run { WebServer.shared.didFail("No port between \(Self.ports.lowerBound) and \(Self.ports.upperBound) is free.") }
         }
         // Development: `MacRec --print-web-url` prints a sign-in link (for curl or a browser) once the server listens.
         if CommandLine.arguments.contains("--print-web-url") {
-            onReady { port in
-                if let u = WebUI.signInURL(port: port) { print("MacRec web UI: \(u.absoluteString)"); fflush(stdout) }
+            onReady { r in
+                switch r {
+                case .success(let port): if let u = WebUI.signInURL(port: port) { print("MacRec web UI: \(u.absoluteString)") }
+                case .failure(let f): print("MacRec web UI didn't start: \(f.reason)")
+                }
+                fflush(stdout)
             }
         }
     }
 
-    /// Runs when the server is listening (now, if it already is).
-    func onReady(_ f: @escaping (Int) -> Void) {
-        if let port { f(port) } else { whenReady.append(f); start() }
+    /// Runs with the port once the server is listening (now, if it already is), or with the reason it couldn't start.
+    /// Starts the server if it isn't running, which also retries after an earlier failure.
+    func onReady(_ f: @escaping (Result<Int, StartFailure>) -> Void) {
+        if let port { f(.success(port)) } else { whenReady.append(f); start() }
     }
 
     private func didStart(_ p: Int) {
         port = p
         let w = whenReady; whenReady = []
-        w.forEach { $0(p) }
+        w.forEach { $0(.success(p)) }
+    }
+
+    /// The server couldn't start, or stopped: tell whoever is waiting, and let the next `start()` try again.
+    private func didFail(_ reason: String) {
+        port = nil; failure = reason; task = nil
+        let w = whenReady; whenReady = []
+        w.forEach { $0(.failure(StartFailure(reason: reason))) }
     }
 
     /// Builds the router. Tests pass their own `routes` so they never reach the app's singletons.
@@ -89,7 +105,7 @@ final class WebServer: ObservableObject {
         } catch {
             if running.isSet {
                 NSLog("MacRec: web server stopped: \(error)")
-                await MainActor.run { WebServer.shared.port = nil; WebServer.shared.failure = "\(error)" }
+                await MainActor.run { WebServer.shared.didFail("The server stopped: \(error)") }
                 return true
             }
             return false

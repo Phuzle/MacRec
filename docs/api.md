@@ -40,7 +40,9 @@ as the code that needs the change. `GET /api/about` returns `apiVersion: 1`.
    also allows that origin, so the Vite dev server can proxy to a running app. Its host
    (`localhost:5173`) is then also an allowed `Host`, so the proxy works with or without `changeOrigin`.
 6. Development: `MacRec --print-web-url` prints a sign-in link on stdout once the server listens (for
-   `curl` or a browser). `MACREC_PROFILE=<name>` keeps settings, the library and Keychain secrets apart
+   `curl` or a browser). With it, pages the app would open (Open MacRec, Settings…, the first-run
+   Welcome) are printed as sign-in links instead of opened, and a server that can't start is
+   printed instead of shown in an alert. `MACREC_PROFILE=<name>` keeps settings, the library and Keychain secrets apart
    from the normal app's, so a test build can't touch real data.
 
 ## Types (TypeScript notation)

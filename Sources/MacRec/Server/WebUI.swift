@@ -4,20 +4,45 @@ import AppKit
 @MainActor
 enum WebUI {
     /// A sign-in link for `path` (a one-time token, valid 60 s), once the server is listening.
-    static func signInURL(port: Int, path: String = "/") -> URL? {
-        let token = WebServer.shared.access.makeToken()
+    static func signInURL(port: Int, path: String = "/", access: AccessControl = WebServer.shared.access) -> URL? {
+        let token = access.makeToken()
         var c = URLComponents()
         c.scheme = "http"; c.host = "127.0.0.1"; c.port = port; c.path = "/auth"
         c.queryItems = [URLQueryItem(name: "t", value: token), URLQueryItem(name: "next", value: AccessControl.safeNext(path))]
         return c.url
     }
 
-    /// Makes a one-time token and opens `path` (such as `/`, `/settings` or `/recording/<id>`) in the default browser.
-    /// Starts the server first if it isn't running yet.
+    /// Makes a one-time token and opens `path` (such as `/`, `/settings` or `/recordings/<id>`) in the default browser,
+    /// already signed in. Starts the server first if it isn't running; if it can't start, says why in an alert.
     static func open(path: String = "/") {
-        WebServer.shared.onReady { port in
-            guard let u = signInURL(port: port, path: path) else { return }
-            NSWorkspace.shared.open(u)
+        WebServer.shared.onReady { r in
+            switch r {
+            case .success(let port):
+                guard let u = signInURL(port: port, path: path) else { return }
+                if printOnly { print("MacRec would open: \(u.absoluteString)"); fflush(stdout) } else { NSWorkspace.shared.open(u) }
+            case .failure(let f):
+                if printOnly { print("MacRec couldn't open \(path): \(f.reason)"); fflush(stdout) } else { showFailure(f.reason) }
+            }
         }
+    }
+
+    /// Development (`--print-web-url`): print the links the app would open, and the reason it couldn't, instead of
+    /// opening the browser or an alert. Headless runs and smoke tests use this.
+    static let printOnly = CommandLine.arguments.contains("--print-web-url")
+
+    private static var alertShown = false
+
+    /// One alert at a time, even if several pages were asked for while the server was failing.
+    static func showFailure(_ reason: String) {
+        guard !alertShown else { return }
+        alertShown = true
+        defer { alertShown = false }
+        let a = NSAlert()
+        a.alertStyle = .warning
+        a.messageText = "MacRec couldn't open its window"
+        a.informativeText = "MacRec's window is a page in your browser, served by the app on this Mac, and that server didn't start.\n\n\(reason)\n\nQuit any other copy of MacRec and try again."
+        a.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        a.runModal()
     }
 }

@@ -174,28 +174,6 @@ final class Pipeline: ObservableObject {
         }
     }
 
-    /// Trash button: one prompt, with a checkbox to remove the cloud copies too (ticked when this Mac has no copy).
-    func deleteRecording(_ id: UUID) {
-        guard let rec = lib.get(id) else { return }
-        let cloud = !(rec.links ?? [:]).isEmpty
-        let cloudOnly = rec.localDeleted == true
-        let a = NSAlert()
-        a.messageText = cloudOnly ? "Delete “\(rec.title)” from the cloud?" : "Move “\(rec.title)” to the Trash?"
-        a.informativeText = cloudOnly ? "No copy exists on this Mac, so it will be gone for good." : "The recording and its files go to the Trash."
-        a.alertStyle = .warning
-        a.addButton(withTitle: cloudOnly ? "Delete" : "Move to Trash"); a.addButton(withTitle: "Cancel")
-        a.buttons[0].hasDestructiveAction = true
-        if cloud && !cloudOnly {
-            a.showsSuppressionButton = true
-            a.suppressionButton?.title = "Also delete the uploaded copies (links stop working)"
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        let alsoCloud = cloud && (cloudOnly || a.suppressionButton?.state == .on)
-        if alsoCloud { run(id) { [self] in await doDeleteFromCloud(id, confirmed: true); if lib.get(id)?.links == nil || lib.get(id)?.links?.isEmpty == true { lib.delete(id) } } }
-        else { lib.delete(id) }
-    }
-
     enum DeleteError: LocalizedError {
         case notFound, busy, cloud(String)
         var errorDescription: String? {
@@ -384,11 +362,10 @@ final class Pipeline: ObservableObject {
         return try? S3Client(cfg: cfg).presignedGET(key: key, expires: 3600)
     }
 
-    /// Drive has no public stream URL, so hand the player a short-lived bearer token instead.
-    func driveStream(for rec: Recording) async throws -> StreamItem {
+    /// Drive has no public stream URL: the server proxies it with a short-lived bearer token.
+    func driveStream(for rec: Recording) async throws -> (url: URL, headers: [String: String]) {
         guard let id = rec.remoteKeys?["drive"], let d = try makeUploader(.drive) as? DriveClient else { throw UploadError.config("No Drive copy recorded for this item") }
-        let t = try await d.streamTarget(id: id)
-        return StreamItem(url: t.url, headers: t.headers)
+        return try await d.streamTarget(id: id)
     }
 
     static func objectName(_ r: Recording, prefix: String) -> String {

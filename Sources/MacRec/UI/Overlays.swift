@@ -69,7 +69,7 @@ enum RegionSelector {
 // MARK: HUD (hidden from recordings via sharingType = .none)
 
 /// The floating recording controls: a 220×44 capsule you can drag anywhere outside the menu bar.
-/// It remembers where it was left, per Mac.
+/// It remembers where it was left, per Mac (and per `MACREC_PROFILE`).
 @MainActor
 final class HUDPanel: NSObject, NSWindowDelegate {
     static let size = NSSize(width: 220, height: 44)
@@ -112,11 +112,11 @@ final class HUDPanel: NSObject, NSWindowDelegate {
         guard let p = panel else { return }
         let o = Self.clamped(p.frame)
         if o != p.frame.origin { p.setFrameOrigin(o) }
-        UserDefaults.standard.set(NSStringFromPoint(o), forKey: Self.originKey)
+        Profile.defaults.set(NSStringFromPoint(o), forKey: Self.originKey)
     }
 
     private static func restoredOrigin() -> NSPoint {
-        if let s = UserDefaults.standard.string(forKey: originKey) {
+        if let s = Profile.defaults.string(forKey: originKey) {
             return clamped(NSRect(origin: NSPointFromString(s), size: size))
         }
         // First time: top centre of the screen with the menu bar, just below it.
@@ -166,6 +166,7 @@ struct MicMeter: View {
 
 struct HUDView: View {
     @ObservedObject var ctl: RecorderController
+    @ObservedObject private var store = SettingsStore.shared   // the shortcuts in the tooltips
     /// The title3 size (15 pt) with tabular digits.
     static let timerFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .medium)
     /// Fixed width for the timer, so the HUD doesn't shift every second: the width of "00:00:00" in the timer's font.
@@ -190,7 +191,7 @@ struct HUDView: View {
                 .foregroundStyle(.white).frame(width: 22)
             Text("Starting…").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.7))
             Spacer(minLength: 0)
-            HUDButton(symbol: "xmark", help: "Cancel (⌘⇧R)") { ctl.cancelCountdown() }
+            HUDButton(symbol: "xmark", help: "Cancel (\(store.s.recordShortcut.display))") { ctl.cancelCountdown() }
         default:
             let paused = ctl.state == .paused
             let mic = ctl.recordsMic
@@ -200,8 +201,8 @@ struct HUDView: View {
             MicMeter(level: mic && ctl.state == .recording ? ctl.micLevel : 0, warn: ctl.micWarning, on: mic)
             Spacer(minLength: 0)
             HStack(spacing: 6) {
-                HUDButton(symbol: paused ? "play.fill" : "pause.fill", help: paused ? "Resume (⌘⇧P)" : "Pause (⌘⇧P)") { ctl.togglePause() }
-                HUDButton(symbol: "stop.fill", help: "Stop (⌘⇧R)", tint: .red) { Task { await ctl.stop() } }
+                HUDButton(symbol: paused ? "play.fill" : "pause.fill", help: "\(paused ? "Resume" : "Pause") (\(store.s.pauseShortcut.display))") { ctl.togglePause() }
+                HUDButton(symbol: "stop.fill", help: "Stop (\(store.s.recordShortcut.display))", tint: .red) { Task { await ctl.stop() } }
             }
             .disabled(ctl.state == .finishing)
         }

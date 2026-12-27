@@ -1,6 +1,6 @@
 import Foundation
 
-/// What's stored where: this Mac, Google Drive, S3. The storage card in the library window and `GET /api/storage` both use it.
+/// What's stored where: this Mac, Google Drive, S3. `GET /api/storage` reports it.
 @MainActor
 enum StorageReport {
     struct Local: Sendable { var usedBytes: Int64; var freeBytes: Int64; var count: Int }

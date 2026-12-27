@@ -324,7 +324,8 @@ struct HUDView: View {
         .background(WindowDragArea())
         .glassPanel(radius: 20)
         .environment(\.colorScheme, .dark)
-        .onReceive(ctl.$micLevel.throttle(for: .milliseconds(70), scheduler: RunLoop.main, latest: true)) { v in
+        // The main queue, not RunLoop.main: a run-loop scheduler pauses while a menu is open (the mic and camera menus).
+        .onReceive(ctl.$micLevel.throttle(for: .milliseconds(70), scheduler: DispatchQueue.main, latest: true)) { v in
             levels.removeFirst(); levels.append(ctl.state == .recording && !ctl.micIsOff ? v : 0)
         }
     }

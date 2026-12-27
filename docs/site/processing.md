@@ -16,9 +16,10 @@ The export runs these steps in order. Most of them can be turned off in [Setting
 1. **Auto-zoom**, if it is on and you clicked during the recording.
 2. **Echo cancellation**, if the recording has both system audio and a mic.
 3. **Audio cleanup** of each track.
-4. **Mix**: the system audio is turned down while you speak, then both tracks become one.
-5. **Loudness** to a standard level, and **silence trim** if it is on.
-6. **Export** to the chosen profile, with any trim you set.
+4. **Silence trim**, if it is on: long pauses are cut from the video and the audio together.
+5. **Mix**: the system audio is turned down while you speak, then both tracks become one.
+6. **Loudness** to a standard level.
+7. **Export** to the chosen profile, with any trim you set.
 
 The card in the library shows **Exporting** and how far along it is. When it is done, you get a notification, and the recording's page shows notes about what was done.
 
@@ -68,7 +69,7 @@ To try it, turn on **RNNoise (experimental)** in [Settings › Audio](settings.m
 
 **Even loudness** (on by default) brings the audio to −16 LUFS, the level most podcast and video sites use, with peaks below −1.5 dB. Recordings then sound equally loud, whatever your mic gain was.
 
-**Trim long silences** (off by default) removes pauses longer than 1.5 seconds, where the audio stays below −45 dB, from the audio. It does not cut the video, so after a pause the sound runs ahead of the picture. Leave it off for screen recordings.
+**Trim long silences** (off by default) cuts pauses longer than 1.5 seconds, where your voice and the system audio both stay below −45 dB. The same parts are cut from the video and from every audio track, so sound and picture stay in sync. A pause keeps 0.3 seconds on each side, so words aren't clipped. Only pauses inside the [trim](#trim) are cut, and if there are no long pauses the export is the same as with it off. `process.log` says how much was kept.
 
 ## Export profiles
 

@@ -37,19 +37,15 @@ struct Processor {
         return esc(esc(s, ["\\", "'", ":"]), ["\\", "'", "[", "]", ",", ";"])
     }
 
-    /// Builds the ffmpeg -filter_complex graph. Exposed for tests. `injectNaN` (debug builds only) breaks the RNNoise chain on purpose.
-    static func audioGraph(hasSystem: Bool, hasMic: Bool, s: AppSettings, micInput: String? = nil,
-                           skipRnnoise: Bool = false, injectNaN: Bool = false) -> (graph: String, map: String)? {
-        guard hasSystem || hasMic else { return nil }
-        // Input audio stream order from the recorder: system first (if present), then mic.
+    /// Per-track cleanup chains, ending in `[mic]` and/or `[sys]`. Input audio order from the recorder: system first (if present),
+    /// then mic. `micInput` replaces the raw mic stream (the echo-cancelled mic).
+    static func trackChains(hasSystem: Bool, hasMic: Bool, s: AppSettings, micInput: String? = nil, skipRnnoise: Bool = false) -> [String] {
         var sysIdx: Int?, micIdx: Int?
         var n = 0
         if hasSystem { sysIdx = n; n += 1 }
         if hasMic { micIdx = n }
 
         var chains: [String] = []
-        var labels: [String] = []
-
         if let m = micIdx {
             var f = ["aresample=48000"]
             if s.cleanAudio {
@@ -63,43 +59,256 @@ struct Processor {
                       "equalizer=f=3000:t=q:w=1.2:g=2"] // presence
             }
             chains.append("\(micInput ?? "[0:a:\(m)]")\(f.joined(separator: ","))[mic]")
-            labels.append("[mic]")
         }
         if let sIdx = sysIdx {
             var f = ["aresample=48000"]
             if s.cleanAudio { f += ["highpass=f=50", "alimiter=limit=0.9"] }
             chains.append("[0:a:\(sIdx)]\(f.joined(separator: ","))[sys]")
-            labels.append("[sys]")
+        }
+        return chains
+    }
+
+    /// The ffmpeg -filter_complex graph and the `-map`s for its outputs, in order. Exposed for tests.
+    /// - segments: the parts of the source to keep ("Trim long silences"). Then the video goes through the graph too: the same
+    ///   segments are cut from the video and every audio track and joined with concat, which keeps them in sync, and `videoFilter`
+    ///   (the profile's scale) is applied after the join. The first map is then `[vout]`. Without segments the graph is audio only.
+    /// - videoFPS: with segments, the video is first made constant-rate at this rate. Screen recordings only have frames when the
+    ///   screen changes, and cutting such a video would move frames against the sound.
+    /// - injectNaN (debug builds only) breaks the RNNoise chain on purpose.
+    static func filterGraph(hasSystem: Bool, hasMic: Bool, s: AppSettings, micInput: String? = nil, video: String = "[0:v:0]",
+                            videoFilter: String? = nil, videoFPS: Int? = nil, segments: [Segment]? = nil,
+                            skipRnnoise: Bool = false, injectNaN: Bool = false) -> (graph: String, maps: [String])? {
+        let segments = segments.flatMap { $0.isEmpty ? nil : $0 }
+        guard hasSystem || hasMic || segments != nil else { return nil }
+        var chains = trackChains(hasSystem: hasSystem, hasMic: hasMic, s: s, micInput: micInput, skipRnnoise: skipRnnoise)
+        var mic = hasMic ? "[mic]" : nil, sys = hasSystem ? "[sys]" : nil
+        var maps: [String] = []
+
+        if let segs = segments {
+            // Cut the same segments from the video and each audio track, then join them all in one concat so they stay in sync.
+            let v = videoFPS.map { "\(video)fps=\($0)[vcfr]" }
+            if let v { chains.append(v) }
+            let streams = [(v == nil ? video : "[vcfr]", "v", "trim", "setpts"), (mic ?? "", "m", "atrim", "asetpts"), (sys ?? "", "s", "atrim", "asetpts")]
+                .filter { !$0.0.isEmpty }
+            for (input, tag, trim, setpts) in streams {
+                let split = tag == "v" ? "split" : "asplit"
+                let parts = segs.indices.map { "[\(tag)\($0)]" }
+                if segs.count > 1 { chains.append("\(input)\(split)=\(segs.count)\(parts.joined())") }
+                for (i, seg) in segs.enumerated() {
+                    let src = segs.count > 1 ? parts[i] : input
+                    chains.append("\(src)\(trim)=start=\(fmt(seg.start)):end=\(fmt(seg.end)),\(setpts)=PTS-STARTPTS[\(tag)\(i)c]")
+                }
+            }
+            let ins = segs.indices.map { i in streams.map { "[\($0.1)\(i)c]" }.joined() }.joined()
+            let audioOuts = streams.dropFirst().map { "[\($0.1)cat]" }
+            chains.append("\(ins)concat=n=\(segs.count):v=1:a=\(streams.count - 1)[vcat]\(audioOuts.joined())")
+            if let vf = videoFilter { chains.append("[vcat]\(vf)[vout]") } else { chains.append("[vcat]null[vout]") }
+            maps.append("[vout]")
+            if mic != nil { mic = "[mcat]" }
+            if sys != nil { sys = "[scat]" }
         }
 
-        var tail = ""
         // All-NaN samples inside the chain crash ffmpeg, so the debug injection goes last, where the encoder reports it as arnndn's did.
-        let nan = injectNaN && !skipRnnoise && micIdx != nil && rnnoiseModel(s) != nil ? ",aeval=exprs=0/0:c=same" : ""
+        let nan = injectNaN && !skipRnnoise && hasMic && rnnoiseModel(s) != nil ? ",aeval=exprs=0/0:c=same" : ""
         let norm = s.normalizeLoudness ? ",loudnorm=I=-16:TP=-1.5:LRA=11" : ""
-        let trim = s.trimSilence ? ",silenceremove=stop_periods=-1:stop_duration=1.5:stop_threshold=-45dB" : ""
-        if labels.count == 2 {
+        if let m = mic, let y = sys {
             // Duck system audio under the voice so speech stays intelligible.
-            chains.append("[mic]asplit=2[micA][micB]")
-            chains.append("[sys][micA]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=300[sysd]")
-            chains.append("[micB][sysd]amix=inputs=2:normalize=0:duration=longest\(trim)\(norm),aformat=channel_layouts=stereo\(nan)[aout]")
-        } else {
-            tail = "[\(labels[0].dropFirst().dropLast())]anull\(trim)\(norm),aformat=channel_layouts=stereo\(nan)[aout]"
-            chains.append(tail)
+            chains.append("\(m)asplit=2[micA][micB]")
+            chains.append("\(y)[micA]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=300[sysd]")
+            chains.append("[micB][sysd]amix=inputs=2:normalize=0:duration=longest\(norm),aformat=channel_layouts=stereo\(nan)[aout]")
+            maps.append("[aout]")
+        } else if let only = mic ?? sys {
+            chains.append("\(only)anull\(norm),aformat=channel_layouts=stereo\(nan)[aout]")
+            maps.append("[aout]")
         }
-        return (chains.joined(separator: ";"), "[aout]")
+        return (chains.joined(separator: ";"), maps)
+    }
+
+    private static func fmt(_ t: Double) -> String { String(format: "%.3f", t) }
+
+    // MARK: Trim long silences
+
+    /// A stretch of the source, in source seconds.
+    struct Segment: Equatable {
+        var start: Double, end: Double
+        var length: Double { end - start }
+    }
+
+    /// "Trim long silences": audio quieter than `silenceNoise` for at least `silenceMinLength` seconds is a pause. Speech keeps
+    /// `silencePadding` seconds on each side, so words aren't clipped.
+    static let silenceNoise = "-45dB", silenceMinLength = 1.5, silencePadding = 0.3
+
+    /// The silent stretches in an ffmpeg silencedetect log. A silence still open at the end of the log runs to `duration`.
+    static func parseSilences(_ log: String, duration: Double) -> [Segment] {
+        var out: [Segment] = []
+        var open: Double?
+        for line in log.split(whereSeparator: \.isNewline) {
+            if let t = number(after: "silence_start:", in: line) {
+                open = max(0, t)
+            } else if let t = number(after: "silence_end:", in: line) {
+                out.append(Segment(start: open ?? 0, end: t)); open = nil
+            }
+        }
+        if let o = open, duration > o { out.append(Segment(start: o, end: duration)) }
+        return out.filter { $0.end > $0.start }
+    }
+
+    private static func number(after key: String, in line: Substring) -> Double? {
+        guard let r = line.range(of: key) else { return nil }
+        let rest = line[r.upperBound...].drop { $0 == " " }
+        return Double(rest.prefix { !$0.isWhitespace && $0 != "|" })
+    }
+
+    /// The part of the source the export covers: the user's trim, clamped as `run` applies it.
+    static func trimRange(duration: Double, trimStart: Double?, trimEnd: Double?) -> Segment {
+        let a = max(0, trimStart ?? 0)
+        var b = duration
+        if let e = trimEnd, e > 0, e < duration { b = e }
+        return Segment(start: a, end: max(a, b))
+    }
+
+    /// The segments to keep when silences are cut: the trim range minus each silence, less `padding` on any side next to sound
+    /// (a silence at the very start or end of the range is cut whole). Overlapping cuts are merged. Returns nil when nothing
+    /// would be cut, or everything would be, so the export runs as without silence trimming.
+    static func keepSegments(silences: [Segment], duration: Double, trimStart: Double? = nil, trimEnd: Double? = nil,
+                             padding: Double = silencePadding) -> [Segment]? {
+        let range = trimRange(duration: duration, trimStart: trimStart, trimEnd: trimEnd)
+        let cuts = silences.compactMap { s -> Segment? in
+            let a = s.start <= range.start ? range.start : max(range.start, s.start + padding)
+            let b = s.end >= range.end ? range.end : min(range.end, s.end - padding)
+            return b - a > 0.01 ? Segment(start: a, end: b) : nil
+        }.sorted { $0.start < $1.start }
+        var merged: [Segment] = []
+        for c in cuts {
+            if let last = merged.last, c.start <= last.end { merged[merged.count - 1].end = max(last.end, c.end) }
+            else { merged.append(c) }
+        }
+        guard !merged.isEmpty else { return nil }
+        let minKeep = 0.02
+        var keep: [Segment] = []
+        var t = range.start
+        for c in merged {
+            if c.start - t > minKeep { keep.append(Segment(start: t, end: c.start)) }
+            t = max(t, c.end)
+        }
+        if range.end - t > minKeep { keep.append(Segment(start: t, end: range.end)) }
+        return keep.isEmpty ? nil : keep
+    }
+
+    /// The ffmpeg arguments of the quick silence-detection pass: the cleaned voice and system audio mixed, as in the export
+    /// (a pause is where both are quiet, so other people talking in a call are never cut), through silencedetect.
+    static func silenceDetectArgs(rec: Recording, s: AppSettings, micOverride: URL?) -> [String]? {
+        guard rec.hasMic || rec.hasSystem else { return nil }
+        var args = ["-hide_banner", "-nostats", "-i", rec.rawURL.path]
+        var micLabel: String?
+        if let m = micOverride, rec.hasMic { args += ["-f", "f32le", "-ar", "48000", "-ac", "1", "-i", m.path]; micLabel = "[1:a]" }
+        var chains = trackChains(hasSystem: rec.hasSystem, hasMic: rec.hasMic, s: s, micInput: micLabel, skipRnnoise: true)
+        let detect = "silencedetect=n=\(silenceNoise):d=\(silenceMinLength)"
+        if rec.hasMic && rec.hasSystem {
+            chains.append("[mic][sys]amix=inputs=2:normalize=0:duration=longest,\(detect)[sd]")
+        } else {
+            chains.append("\(rec.hasMic ? "[mic]" : "[sys]")\(detect)[sd]")
+        }
+        return args + ["-filter_complex", chains.joined(separator: ";"), "-map", "[sd]", "-f", "null", "-"]
+    }
+
+    /// Finds the segments to keep for "Trim long silences". Nil when there are no long silences or detection failed; the export
+    /// then runs without silence trimming. Notes what it did in process.log.
+    private static func detectSpeech(ff: String, rec: Recording, s: AppSettings, micOverride: URL?, log: URL) async -> [Segment]? {
+        guard let args = silenceDetectArgs(rec: rec, s: s, micOverride: micOverride) else { return nil }
+        let (status, stderr) = await runQuiet(ff: ff, args: args)
+        let found = stderr.split(whereSeparator: \.isNewline).filter { $0.contains("silence_") }.joined(separator: "\n")
+        appendLog("$ \(commandLine(ff, args))\n\n\(found)\nexit status \(status)\n", to: log)
+        guard status == 0 else {
+            appendLog("--- silence detection failed; exporting without trimming silences ---\n\n", to: log)
+            return nil
+        }
+        let silences = parseSilences(stderr, duration: rec.duration)
+        guard let keep = keepSegments(silences: silences, duration: rec.duration, trimStart: rec.trimStart, trimEnd: rec.trimEnd) else {
+            appendLog("--- no long silences to cut ---\n\n", to: log)
+            return nil
+        }
+        let range = trimRange(duration: rec.duration, trimStart: rec.trimStart, trimEnd: rec.trimEnd)
+        let kept = keep.reduce(0) { $0 + $1.length }
+        appendLog(String(format: "--- trimming silences: keeping %d segments, %.1f s of %.1f s ---\n\n", keep.count, kept, range.length), to: log)
+        return keep
+    }
+
+    /// Runs ffmpeg to the end and returns its exit status and stderr.
+    private static func runQuiet(ff: String, args: [String]) async -> (Int32, String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: ff)
+        p.arguments = args
+        let errPipe = Pipe()
+        p.standardOutput = FileHandle.nullDevice; p.standardError = errPipe
+        let errBox = LockedBuffer()
+        errPipe.fileHandleForReading.readabilityHandler = { h in errBox.append(h.availableData) }
+        do { try p.run() } catch { return (-1, "\(error)") }
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            p.terminationHandler = { _ in c.resume() }
+            if !p.isRunning { c.resume() }
+        }
+        errPipe.fileHandleForReading.readabilityHandler = nil
+        errBox.append(errPipe.fileHandleForReading.readDataToEndOfFile())
+        return (p.terminationStatus, String(decoding: errBox.data, as: UTF8.self))
+    }
+
+    private static func commandLine(_ ff: String, _ args: [String]) -> String {
+        ([ff] + args).map { a in a.contains(where: { " ;'[]".contains($0) }) ? "\"\(a)\"" : a }.joined(separator: " ")
+    }
+
+    /// The profile's video filter (scaling), if it has one.
+    static func videoFilter(_ p: ExportProfile) -> String? {
+        switch p {
+        case .share: return "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p"
+        case .web: return "scale='min(2560,iw)':'min(1440,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p"
+        case .archive: return nil
+        }
+    }
+
+    /// The profile's video encoder arguments, without the filter.
+    static func videoCodecArgs(_ p: ExportProfile) -> [String] {
+        switch p {
+        case .share: return ["-c:v", "libx264", "-preset", "medium", "-crf", "23", "-tune", "stillimage", "-movflags", "+faststart"]
+        case .web: return ["-c:v", "libx264", "-preset", "medium", "-crf", "21", "-movflags", "+faststart"]
+        case .archive: return ["-c:v", "libx265", "-preset", "medium", "-crf", "22", "-tag:v", "hvc1", "-pix_fmt", "yuv420p10le", "-movflags", "+faststart"]
+        }
     }
 
     static func videoArgs(_ p: ExportProfile) -> [String] {
-        switch p {
-        case .share:
-            return ["-vf", "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
-                    "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-tune", "stillimage", "-movflags", "+faststart"]
-        case .web:
-            return ["-vf", "scale='min(2560,iw)':'min(1440,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
-                    "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-movflags", "+faststart"]
-        case .archive:
-            return ["-c:v", "libx265", "-preset", "medium", "-crf", "22", "-tag:v", "hvc1", "-pix_fmt", "yuv420p10le", "-movflags", "+faststart"]
+        (videoFilter(p).map { ["-vf", $0] } ?? []) + videoCodecArgs(p)
+    }
+
+    /// The export's ffmpeg arguments (without the -progress options) and the length of the output, for progress. Exposed for tests.
+    /// With `segments` (silence trimming) the user's trim is already in the segments, so no -ss/-to is added.
+    static func exportArgs(rec: Recording, s: AppSettings, videoSource: URL? = nil, micOverride: URL? = nil, segments: [Segment]? = nil,
+                           skipRnnoise: Bool = false, injectNaN: Bool = false, output: String) -> (args: [String], duration: Double) {
+        var args = ["-i", rec.rawURL.path]
+        var next = 1
+        if let v = videoSource { args += ["-i", v.path]; next += 1 }
+        var micLabel: String?
+        if let m = micOverride { args += ["-f", "f32le", "-ar", "48000", "-ac", "1", "-i", m.path]; micLabel = "[\(next):a]"; next += 1 }
+        let audio = ["-c:a", "aac", "-b:a", "192k"]
+        let segments = segments.flatMap { $0.isEmpty ? nil : $0 }
+        var outDur = rec.duration
+        if let segs = segments, let g = filterGraph(hasSystem: rec.hasSystem, hasMic: rec.hasMic, s: s, micInput: micLabel,
+                                                    video: videoSource == nil ? "[0:v:0]" : "[1:v:0]",
+                                                    videoFilter: videoFilter(s.exportProfile), videoFPS: s.fps, segments: segs,
+                                                    skipRnnoise: skipRnnoise, injectNaN: injectNaN) {
+            args += ["-filter_complex", g.graph] + g.maps.flatMap { ["-map", $0] } + videoCodecArgs(s.exportProfile)
+            if g.maps.count > 1 { args += audio }
+            outDur = segs.reduce(0) { $0 + $1.length }
+        } else {
+            args += videoArgs(s.exportProfile)
+            args += ["-map", videoSource == nil ? "0:v:0" : "1:v:0"]
+            if let g = filterGraph(hasSystem: rec.hasSystem, hasMic: rec.hasMic, s: s, micInput: micLabel,
+                                   skipRnnoise: skipRnnoise, injectNaN: injectNaN) {
+                args += ["-filter_complex", g.graph] + g.maps.flatMap { ["-map", $0] } + audio
+            }
+            if let a = rec.trimStart, a > 0 { args += ["-ss", fmt(a)]; outDur -= a }
+            if let b = rec.trimEnd, b > 0, b < rec.duration { args += ["-to", fmt(b)]; outDur = b - (rec.trimStart ?? 0) }
         }
+        return (args + [output], max(outDur, 0.1))
     }
 
     struct Output {
@@ -121,14 +330,15 @@ struct Processor {
         // Dev check of the fallback: MACREC_FORCE_RNNOISE_NAN=1 makes the first run with arnndn produce NaN audio.
         injectNaN = rnnoise && ProcessInfo.processInfo.environment["MACREC_FORCE_RNNOISE_NAN"] != nil
         #endif
+        let segments = s.trimSilence ? await detectSpeech(ff: ff, rec: rec, s: s, micOverride: micOverride, log: log) : nil
         do {
             return Output(file: try await runOnce(ff: ff, rec: rec, s: s, videoSource: videoSource, micOverride: micOverride,
-                                                  skipRnnoise: !rnnoise, injectNaN: injectNaN, log: log, onProgress: onProgress))
+                                                  segments: segments, skipRnnoise: !rnnoise, injectNaN: injectNaN, log: log, onProgress: onProgress))
         } catch let e as FFmpegFailure where rnnoise && e.log.contains("NaN") {
             appendLog("\n--- ffmpeg produced NaN audio with RNNoise (arnndn); running once more without it ---\n\n", to: log)
             do {
                 return Output(file: try await runOnce(ff: ff, rec: rec, s: s, videoSource: videoSource, micOverride: micOverride,
-                                                      skipRnnoise: true, injectNaN: false, log: log, onProgress: onProgress),
+                                                      segments: segments, skipRnnoise: true, injectNaN: false, log: log, onProgress: onProgress),
                               rnnoiseSkipped: true)
             } catch let e as FFmpegFailure { throw ProcessError.failed(e.short) }
         } catch let e as FFmpegFailure { throw ProcessError.failed(e.short) }
@@ -136,30 +346,18 @@ struct Processor {
 
     private struct FFmpegFailure: Error { let log: String; let short: String }
 
-    private static func runOnce(ff: String, rec: Recording, s: AppSettings, videoSource: URL?, micOverride: URL?, skipRnnoise: Bool,
-                                injectNaN: Bool, log: URL, onProgress: @escaping @Sendable (Double) -> Void) async throws -> String {
+    private static func runOnce(ff: String, rec: Recording, s: AppSettings, videoSource: URL?, micOverride: URL?, segments: [Segment]?,
+                                skipRnnoise: Bool, injectNaN: Bool, log: URL, onProgress: @escaping @Sendable (Double) -> Void) async throws -> String {
         let out = "final.mp4"
         let outURL = rec.dir.appendingPathComponent(out)
         let partURL = rec.dir.appendingPathComponent("final.partial.mp4")
         let fm = FileManager.default
         try? fm.removeItem(at: partURL)
 
-        var args = ["-y", "-hide_banner", "-loglevel", "level+info", "-nostats", "-progress", "pipe:1", "-i", rec.rawURL.path]
-        var next = 1
-        if let v = videoSource { args += ["-i", v.path]; next += 1 }
-        var micLabel: String?
-        if let m = micOverride { args += ["-f", "f32le", "-ar", "48000", "-ac", "1", "-i", m.path]; micLabel = "[\(next):a]"; next += 1 }
-        args += videoArgs(s.exportProfile)
-        args += ["-map", videoSource == nil ? "0:v:0" : "1:v:0"]
-        if let a = audioGraph(hasSystem: rec.hasSystem, hasMic: rec.hasMic, s: s, micInput: micLabel, skipRnnoise: skipRnnoise, injectNaN: injectNaN) {
-            args += ["-filter_complex", a.graph, "-map", a.map, "-c:a", "aac", "-b:a", "192k"]
-        }
-        var outDur = rec.duration
-        if let a = rec.trimStart, a > 0 { args += ["-ss", String(format: "%.3f", a)]; outDur -= a }
-        if let b = rec.trimEnd, b > 0, b < rec.duration { args += ["-to", String(format: "%.3f", b)]; outDur = b - (rec.trimStart ?? 0) }
-        args.append(partURL.path)
-
-        let total = max(outDur, 0.1)
+        let built = exportArgs(rec: rec, s: s, videoSource: videoSource, micOverride: micOverride, segments: segments,
+                               skipRnnoise: skipRnnoise, injectNaN: injectNaN, output: partURL.path)
+        let args = ["-y", "-hide_banner", "-loglevel", "level+info", "-nostats", "-progress", "pipe:1"] + built.args
+        let total = built.duration
         let p = Process()
         p.executableURL = URL(fileURLWithPath: ff)
         p.arguments = args
@@ -182,8 +380,7 @@ struct Processor {
         outPipe.fileHandleForReading.readabilityHandler = nil
         errPipe.fileHandleForReading.readabilityHandler = nil
         let stderr = String(decoding: errBox.data, as: UTF8.self)
-        let cmd = ([ff] + args).map { a in a.contains(where: { " ;'[]".contains($0) }) ? "\"\(a)\"" : a }.joined(separator: " ")
-        appendLog("$ \(cmd)\n\n\(stderr)\nexit status \(p.terminationStatus)\n", to: log)
+        appendLog("$ \(commandLine(ff, args))\n\n\(stderr)\nexit status \(p.terminationStatus)\n", to: log)
         guard p.terminationStatus == 0 else {
             try? fm.removeItem(at: partURL)
             throw FFmpegFailure(log: stderr, short: shortError(stderr))

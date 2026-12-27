@@ -512,6 +512,7 @@ function AudioSection({ s, patch }: P) {
           patch={patch}
           k="trimSilence"
           label="Trim long silences"
+          description="Cuts pauses over 1.5 s from the video and the sound together."
         />
         <Toggle
           s={s}

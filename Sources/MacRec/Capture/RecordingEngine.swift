@@ -88,6 +88,8 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         cfg.capturesAudio = s.recordSystemAudio
         cfg.excludesCurrentProcessAudio = true
         cfg.captureMicrophone = s.recordMic
+        // A chosen mic that is unplugged falls back to the system default.
+        if s.recordMic, let id = s.micDeviceId, AVCaptureDevice(uniqueID: id) != nil { cfg.microphoneCaptureDeviceID = id }
         cfg.sampleRate = 48000
         cfg.channelCount = 2
         wantsSystem = s.recordSystemAudio

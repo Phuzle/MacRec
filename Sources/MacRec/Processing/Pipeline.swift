@@ -328,7 +328,7 @@ final class Pipeline: ObservableObject {
     }
 
     /// Forgets the Google sign-in. Files already uploaded stay in Drive.
-    func disconnectDrive() { try? store.updateSecrets { $0.driveRefreshToken = "" } }
+    func disconnectDrive() throws { try store.updateSecrets { $0.driveRefreshToken = "" } }
 
     func makeUploader(_ target: UploadTarget) throws -> Uploader {
         let s = store.s, sec = store.secrets

@@ -49,7 +49,7 @@ enum Routes {
             try await Backend.connectDrive(hub: hub)
             return APIJSON.response(Started(started: true))
         }
-        api.post("drive/disconnect") { _, _ in APIJSON.response(await Backend.disconnectDrive()) }
+        api.post("drive/disconnect") { _, _ in APIJSON.response(try await Backend.disconnectDrive()) }
         api.post("test/:which") { _, ctx in APIJSON.response(try await Backend.test(try ctx.parameters.require("which"))) }
         api.get("storage") { _, _ in APIJSON.response(await Backend.storage()) }
 

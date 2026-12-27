@@ -150,6 +150,17 @@ struct Secrets: Codable, Equatable {
     var s3Secret = ""
     var driveClientSecret = ""
     var driveRefreshToken = ""
+
+    init(s3Secret: String = "", driveClientSecret: String = "", driveRefreshToken: String = "") {
+        self.s3Secret = s3Secret; self.driveClientSecret = driveClientSecret; self.driveRefreshToken = driveRefreshToken
+    }
+    /// A missing key reads as "" (an item written by another version still loads).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        s3Secret = try c.decodeIfPresent(String.self, forKey: .s3Secret) ?? ""
+        driveClientSecret = try c.decodeIfPresent(String.self, forKey: .driveClientSecret) ?? ""
+        driveRefreshToken = try c.decodeIfPresent(String.self, forKey: .driveRefreshToken) ?? ""
+    }
 }
 
 /// `MACREC_PROFILE=<name>` (development and testing): keep settings, the library, and Keychain secrets apart from
@@ -282,33 +293,49 @@ enum SecretsVault {
             NSLog("MacRec: couldn't read the secrets from the Keychain: \(error.localizedDescription)")
             stored = nil; readable = false
         }
-        guard let d = try? Data(contentsOf: file), let legacy = try? JSONDecoder().decode(Secrets.self, from: d) else {
-            return (stored ?? Secrets(), readable)
-        }
-        // Anything already in the Keychain wins only where the file has nothing.
-        var merged = stored ?? Secrets()
-        if !legacy.s3Secret.isEmpty { merged.s3Secret = legacy.s3Secret }
-        if !legacy.driveClientSecret.isEmpty { merged.driveClientSecret = legacy.driveClientSecret }
-        if !legacy.driveRefreshToken.isEmpty { merged.driveRefreshToken = legacy.driveRefreshToken }
-        // Couldn't read the Keychain: use the file's secrets for now and keep the file; move them another time.
+        guard let legacy = legacy(at: file) else { return (stored ?? Secrets(), readable) }
+        let merged = overlay(legacy, on: stored ?? Secrets())
+        // Couldn't read the Keychain: use the file's secrets for now and keep the file. The first save that can read
+        // the Keychain moves them (commit), so the file can't later bring back secrets older than that save.
         guard readable else { return (merged, false) }
         do {
             try store(merged, service)
-            guard (try? readStored(service)) == merged else { return (merged, true) }   // keep the file unless it reads back
-            try? FileManager.default.removeItem(at: file)
+            if (try? readStored(service)) == merged { try? FileManager.default.removeItem(at: file) }   // keep the file unless it reads back
         } catch {
             NSLog("MacRec: couldn't move secrets to the Keychain, keeping secrets.json: \(error.localizedDescription)")
         }
         return (merged, true)
     }
 
-    /// Saves a change from `old` to `new`. If the item couldn't be read at launch (`readable` false), it is read now
-    /// and only the fields this change touched are applied to it, so the others survive. Returns what was saved.
+    /// The secrets in a pre-0.2 `secrets.json`, if there is one.
+    static func legacy(at file: URL) -> Secrets? {
+        guard let d = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode(Secrets.self, from: d)
+    }
+
+    /// `base` with the legacy file's secrets over it: what's in the Keychain wins only where the file has nothing.
+    static func overlay(_ legacy: Secrets, on base: Secrets) -> Secrets {
+        var r = base
+        if !legacy.s3Secret.isEmpty { r.s3Secret = legacy.s3Secret }
+        if !legacy.driveClientSecret.isEmpty { r.driveClientSecret = legacy.driveClientSecret }
+        if !legacy.driveRefreshToken.isEmpty { r.driveRefreshToken = legacy.driveRefreshToken }
+        return r
+    }
+
+    /// Saves a change from `old` to `new`. If the item couldn't be read at launch (`readable` false), it is read now,
+    /// with a legacy `secrets.json` moved in as at launch, and only the fields this change touched are applied to it,
+    /// so the others survive. Returns what was saved.
     static func commit(old: Secrets, new: Secrets, readable: Bool, service: String = Profile.keychainService,
+                       file: URL = legacyFile,
                        readStored: (String) throws -> Secrets? = { try SecretsVault.read(service: $0) },
                        store: (Secrets, String) throws -> Void = { try SecretsVault.save($0, service: $1) }) throws -> Secrets {
-        let target = readable ? new : merge(stored: try readStored(service) ?? Secrets(), old: old, new: new)
+        if readable { try store(new, service); return new }
+        let legacy = legacy(at: file)
+        var base = try readStored(service) ?? Secrets()
+        if let legacy { base = overlay(legacy, on: base) }
+        let target = merge(stored: base, old: old, new: new)
         try store(target, service)
+        if legacy != nil, (try? readStored(service)) == target { try? FileManager.default.removeItem(at: file) }
         return target
     }
 
@@ -321,9 +348,15 @@ enum SecretsVault {
         return r
     }
 
+    /// Throws only when the Keychain can't be read. An item that isn't valid JSON counts as no item: the next save
+    /// replaces it, instead of every save failing on it.
     static func read(service: String = Profile.keychainService) throws -> Secrets? {
         guard let d = try Keychain.get(service: service, account: account) else { return nil }
-        return try JSONDecoder().decode(Secrets.self, from: d)
+        do { return try JSONDecoder().decode(Secrets.self, from: d) }
+        catch {
+            NSLog("MacRec: the Keychain item with the secrets isn't readable JSON, ignoring it: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     static func save(_ s: Secrets, service: String = Profile.keychainService) throws {

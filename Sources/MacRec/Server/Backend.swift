@@ -139,7 +139,11 @@ enum Backend {
         }
     }
 
-    static func disconnectDrive() -> SettingsDTO { pipeline.disconnectDrive(); return settings() }
+    static func disconnectDrive() throws -> SettingsDTO {
+        do { try pipeline.disconnectDrive() }
+        catch { throw APIError(.internal, error.localizedDescription, fix: "Unlock the login keychain and try again.") }
+        return settings()
+    }
 
     static func test(_ which: String) async throws -> TestResultDTO {
         switch which {

@@ -260,12 +260,16 @@ function fakeSource() {
     url: "",
     onopen: null as EventSource["onopen"],
     onerror: null as EventSource["onerror"],
+    readyState: 1,
+    opened: 0,
     addEventListener: (name: string, fn: (e: Event) => void) =>
       listeners.set(name, fn),
     close: vi.fn(),
   }
   const factory: SourceFactory = (url) => {
     src.url = url
+    src.opened++
+    src.readyState = 1
     return src as unknown as ReturnType<SourceFactory>
   }
   const emit = (name: string, data: unknown) =>
@@ -307,7 +311,7 @@ describe("LiveProvider", () => {
         <Probe />
       </LiveProvider>
     )
-    expect(src.url).toBe("/api/events")
+    expect(src.url).toMatch(/^\/api\/events\?page=[\w-]+$/)
     expect(screen.getByTestId("conn")).toHaveTextContent("connecting")
     emit("hello", {
       state: recorder({ phase: "recording" }),
@@ -364,6 +368,89 @@ describe("LiveProvider", () => {
     await waitFor(() =>
       expect(screen.getByTestId("drive")).toHaveTextContent("true")
     )
-    expect(urls).toEqual(["/api/settings"])
+    expect(urls.filter((u) => !u.startsWith("/api/pages/"))).toEqual([
+      "/api/settings",
+    ])
+  })
+
+  it("opens a new stream when the browser gives up on it (app restarted)", async () => {
+    vi.useFakeTimers()
+    try {
+      const urls: string[] = []
+      setFetch(async (url: string) => {
+        urls.push(url)
+        if (url === "/api/library")
+          return new Response(JSON.stringify({ items: [] }))
+        return new Response("{}")
+      })
+      const { factory, src } = fakeSource()
+      render(
+        <LiveProvider factory={factory}>
+          <span />
+        </LiveProvider>
+      )
+      expect(src.opened).toBe(1)
+      // A dropped connection the browser retries itself: nothing to do.
+      act(() =>
+        src.onerror?.call(src as unknown as EventSource, new Event("error"))
+      )
+      await act(async () => vi.advanceTimersByTime(5000))
+      expect(src.opened).toBe(1)
+      // An error answer: the browser closes the stream for good.
+      src.readyState = 2
+      act(() =>
+        src.onerror?.call(src as unknown as EventSource, new Event("error"))
+      )
+      expect(urls).toContain("/api/state")
+      await act(async () => vi.advanceTimersByTime(1000))
+      expect(src.opened).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("shows menu-bar pages here, but opens a new tab while busy", async () => {
+    const calls: string[] = []
+    setFetch(async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url} ${init?.body ?? ""}`.trim())
+      if (url === "/api/library")
+        return new Response(JSON.stringify({ items: [] }))
+      if (init?.method === "PUT" || init?.method === "POST")
+        return new Response(null, { status: 204 })
+      return new Response("{}")
+    })
+    const { factory, emit } = fakeSource()
+    window.history.replaceState(null, "", "/")
+    render(
+      <LiveProvider factory={factory}>
+        <span />
+      </LiveProvider>
+    )
+    await waitFor(() =>
+      expect(
+        calls.some((c) => /^PUT \/api\/pages\/[\w-]+ \{"busy":false\}$/.test(c))
+      ).toBe(true)
+    )
+    emit("navigate", { path: "/settings", nonce: "n1" })
+    expect(window.location.pathname).toBe("/settings")
+    // Marked for a moment, so the app finds this tab; and answered.
+    expect(window.location.hash).toBe("#macrec-n1")
+    await waitFor(() =>
+      expect(calls).toContain('POST /api/navigated {"nonce":"n1"}')
+    )
+    // A dialog opens: the app hears the tab is busy.
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    document.body.appendChild(dialog)
+    await waitFor(() =>
+      expect(calls.some((c) => c.endsWith('{"busy":true}'))).toBe(true)
+    )
+    // A navigate that raced the report: open it in a new tab instead.
+    emit("navigate", { path: "/", nonce: "n2" })
+    expect(window.location.pathname).toBe("/settings")
+    await waitFor(() => expect(calls).toContain('POST /api/open {"path":"/"}'))
+    // Still answered: the app takes silence for a closed tab.
+    expect(calls).toContain('POST /api/navigated {"nonce":"n2"}')
+    dialog.remove()
   })
 })

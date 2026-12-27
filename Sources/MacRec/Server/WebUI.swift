@@ -14,16 +14,34 @@ enum WebUI {
 
     /// Makes a one-time token and opens `path` (such as `/`, `/settings` or `/recordings/<id>`) in the default browser,
     /// already signed in. Starts the server first if it isn't running; if it can't start, says why in an alert.
-    static func open(path: String = "/") {
+    /// `reuse`: show it in the open page (if one is idle) instead of a new tab.
+    static func open(path: String = "/", reuse: Bool = true) {
         WebServer.shared.onReady { r in
             switch r {
             case .success(let port):
-                guard let u = signInURL(port: port, path: path) else { return }
-                if printOnly { print("MacRec would open: \(u.absoluteString)"); fflush(stdout) } else { NSWorkspace.shared.open(u) }
+                // A page is already open and idle: it goes there, and its tab comes forward, instead of a new tab.
+                if reuse {
+                    Task { @MainActor in
+                        let target = AccessControl.safeNext(path)
+                        if let nonce = await WebServer.shared.hub.navigateNewestPage(path: target) {
+                            if printOnly { print("MacRec would reuse the open page: \(path)"); fflush(stdout) }
+                            else { BrowserTab.bringForward(marker: "#macrec-\(nonce)") }
+                        } else {
+                            openNewTab(port: port, path: path)
+                        }
+                    }
+                    return
+                }
+                openNewTab(port: port, path: path)
             case .failure(let f):
                 if printOnly { print("MacRec couldn't open \(path): \(f.reason)"); fflush(stdout) } else { showFailure(f.reason) }
             }
         }
+    }
+
+    private static func openNewTab(port: Int, path: String) {
+        guard let u = signInURL(port: port, path: path) else { return }
+        if printOnly { print("MacRec would open: \(u.absoluteString)"); fflush(stdout) } else { NSWorkspace.shared.open(u) }
     }
 
     /// Development (`--print-web-url`): print the links the app would open, and the reason it couldn't, instead of

@@ -52,6 +52,21 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
 
     private var wantsSystem = false
     private var wantsMic = false
+    private var config: SCStreamConfiguration?
+    /// Set on the capture queue: mic buffers are written as silence (the track keeps its timing).
+    private var micMuted = false
+
+    /// Whether this recording has a mic track (it can be switched or muted, not added, mid-recording).
+    var hasMicTrack: Bool { wantsMic }
+
+    /// Switches the microphone without stopping (nil: the system default input).
+    func switchMicrophone(to id: String?) async throws {
+        guard let st = stream, let cfg = config, wantsMic else { return }
+        cfg.microphoneCaptureDeviceID = id.flatMap { AVCaptureDevice(uniqueID: $0) != nil ? $0 : nil }
+        try await st.updateConfiguration(cfg)
+    }
+
+    func setMicMuted(_ muted: Bool) { q.async { self.micMuted = muted } }
 
     static func hostNow() -> CMTime { CMClockGetTime(CMClockGetHostTimeClock()) }
 
@@ -94,6 +109,8 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         cfg.channelCount = 2
         wantsSystem = s.recordSystemAudio
         wantsMic = s.recordMic
+        config = cfg
+        q.sync { micMuted = false }
 
         // Writer
         try? FileManager.default.removeItem(at: url)
@@ -237,11 +254,37 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         case .audio:
             appendAudio(sb, to: sysIn)
         case .microphone:
-            if let onMicLevel, let pk = Self.peak(sb) { onMicLevel(pk) }
+            var sb = sb
+            if micMuted {
+                // A muted mic writes silence of the same length; if that can't be made, nothing (never the sound).
+                onMicLevel?(0)
+                guard let quiet = Self.silenced(sb) else { return }
+                sb = quiet
+            } else if let onMicLevel, let pk = Self.peak(sb) { onMicLevel(pk) }
             appendAudio(sb, to: micIn)
             if cleanIn != nil, let cleaned = cleaner.process(sb) { appendAudio(cleaned, to: cleanIn) }
         @unknown default: break
         }
+    }
+
+    /// A copy of an audio buffer with the same format, length and timing, all zeros. ScreenCaptureKit's own buffers
+    /// may be shared or read-only, so they're never written to.
+    static func silenced(_ sb: CMSampleBuffer) -> CMSampleBuffer? {
+        guard let format = sb.formatDescription, let src = CMSampleBufferGetDataBuffer(sb) else { return nil }
+        let n = CMBlockBufferGetDataLength(src)
+        guard n > 0 else { return nil }
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: n,
+                                                 blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+                                                 dataLength: n, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block) == noErr,
+              let block,
+              CMBlockBufferFillDataBytes(with: 0, blockBuffer: block, offsetIntoDestination: 0, dataLength: n) == noErr else { return nil }
+        var out: CMSampleBuffer?
+        guard CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: kCFAllocatorDefault, dataBuffer: block,
+                                                                   formatDescription: format, sampleCount: sb.numSamples,
+                                                                   presentationTimeStamp: sb.presentationTimeStamp,
+                                                                   packetDescriptions: nil, sampleBufferOut: &out) == noErr else { return nil }
+        return out
     }
 
     /// Called from the capture queue with the peak (0...1) of each mic buffer.

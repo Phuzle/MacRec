@@ -49,9 +49,9 @@ export function RecordingCard({
   return (
     <article
       aria-label={r.title}
-      className="group/card relative flex min-w-0 flex-col gap-2.5"
+      className="group/card relative flex min-w-0 lift-hover flex-col gap-2.5 rounded-2xl p-1.5 pb-3 glass"
     >
-      <div className="media-ground relative aspect-video overflow-hidden rounded-xl ring-1 ring-border">
+      <div className="media-ground relative aspect-video overflow-hidden rounded-xl shadow-[inset_0_-30px_40px_-20px_rgb(0_0_0/0.6)] ring-1 ring-white/10">
         <Link
           href={href}
           tabIndex={-1}
@@ -101,43 +101,12 @@ export function RecordingCard({
           />
         </button>
         <div className="absolute top-2 right-2 flex gap-1 opacity-0 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-100">
-          {r.shareLink && (
-            <HoverAction
-              label="Copy link"
-              icon={LinkIcon}
-              onClick={() => actions.copyLink(r)}
-            />
-          )}
-          {!r.cloudOnly && (
-            <HoverAction
-              label="Show in Finder"
-              icon={FolderOpenIcon}
-              onClick={() => actions.reveal(r)}
-            />
-          )}
-          {r.hasRaw && !busy && (
-            <HoverAction
-              label={r.hasFinal ? "Export again" : "Export"}
-              icon={RefreshCwIcon}
-              onClick={() => actions.process(r)}
-            />
-          )}
-          {canUpload && r.hasFinal && !busy && !r.cloudOnly && (
-            <HoverAction
-              label={Object.keys(r.links).length ? "Upload again" : "Upload"}
-              icon={CloudUploadIcon}
-              onClick={() => actions.upload(r)}
-            />
-          )}
-          <HoverAction
-            label="Delete…"
-            icon={Trash2Icon}
-            onClick={() => actions.remove(r)}
-            danger
-          />
+          {recordingActions(r, actions, canUpload).map((x) => (
+            <HoverAction key={x.label} {...x} />
+          ))}
         </div>
       </div>
-      <div className="flex min-w-0 flex-col gap-1 px-0.5">
+      <div className="flex min-w-0 flex-col gap-1 px-1.5">
         <div className="flex min-w-0 items-start justify-between gap-2">
           <Link
             href={href}
@@ -172,7 +141,56 @@ export function RecordingCard({
   )
 }
 
-function Thumb({ recording: r }: { recording: Recording }) {
+export type RecordingAction = {
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+  onClick: () => void
+  danger?: boolean
+}
+
+// recordingActions: the actions that fit this recording, in the order the
+// card, the list row and the latest-recording panel show them.
+export function recordingActions(
+  r: Recording,
+  actions: CardActions,
+  canUpload: boolean
+): RecordingAction[] {
+  const busy = isBusy(r)
+  const out: RecordingAction[] = []
+  if (r.shareLink)
+    out.push({
+      label: "Copy link",
+      icon: LinkIcon,
+      onClick: () => actions.copyLink(r),
+    })
+  if (!r.cloudOnly)
+    out.push({
+      label: "Show in Finder",
+      icon: FolderOpenIcon,
+      onClick: () => actions.reveal(r),
+    })
+  if (r.hasRaw && !busy)
+    out.push({
+      label: r.hasFinal ? "Export again" : "Export",
+      icon: RefreshCwIcon,
+      onClick: () => actions.process(r),
+    })
+  if (canUpload && r.hasFinal && !busy && !r.cloudOnly)
+    out.push({
+      label: Object.keys(r.links).length ? "Upload again" : "Upload",
+      icon: CloudUploadIcon,
+      onClick: () => actions.upload(r),
+    })
+  out.push({
+    label: "Delete…",
+    icon: Trash2Icon,
+    onClick: () => actions.remove(r),
+    danger: true,
+  })
+  return out
+}
+
+export function Thumb({ recording: r }: { recording: Recording }) {
   const [broken, setBroken] = React.useState(false)
   if (r.media.thumb && !broken)
     return (

@@ -1,45 +1,41 @@
 import * as React from "react"
-import {
-  ChevronRightIcon,
-  CircleIcon,
-  LockIcon,
-  WifiOffIcon,
-} from "lucide-react"
+import { LockIcon, WifiOffIcon } from "lucide-react"
 
-import { AppSidebar } from "@/components/app-sidebar"
 import { BrandMark } from "@/components/brand-mark"
 import { RecordingBar } from "@/components/recording-bar"
-import { Button } from "@/components/ui/button"
+import { SetupBanner, setupGaps } from "@/components/setup-banner"
+import { TopNav } from "@/components/top-nav"
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Separator } from "@/components/ui/separator"
-import {
-  SidebarInset,
-  SidebarProvider,
-  SidebarTrigger,
-} from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
-import { api, setSignedOutHandler } from "@/lib/api"
-import { run } from "@/lib/actions"
-import { isLive, pageTitle } from "@/lib/live"
+import { setSignedOutHandler } from "@/lib/api"
+import { pageTitle } from "@/lib/live"
 import { Link, navigate, routeFor, usePath, type Route } from "@/lib/router"
 import { useLive } from "@/lib/use-live"
-import { cn } from "@/lib/utils"
 import { LibraryPage } from "@/pages/library"
 import { RecordingPage } from "@/pages/recording"
 import { SettingsPage, sectionTitle } from "@/pages/settings"
 import { WelcomePage } from "@/pages/welcome"
 
 export function App() {
+  const { hellos } = useLive()
   const [signedOut, setSignedOut] = React.useState(false)
+  // The hello count when the sign-in page came up: the stream keeps retrying,
+  // and a new hello means this browser is signed in again (from another tab).
+  const [signedOutAt, setSignedOutAt] = React.useState<number | null>(null)
   React.useEffect(() => {
     setSignedOutHandler(() => setSignedOut(true))
     return () => setSignedOutHandler(undefined)
   }, [])
+  if (signedOut && signedOutAt === null) setSignedOutAt(hellos)
+  if (signedOut && signedOutAt !== null && hellos > signedOutAt) {
+    setSignedOut(false)
+    setSignedOutAt(null)
+  }
   if (signedOut) return <SignedOut />
   return <Shell />
 }
@@ -47,7 +43,8 @@ export function App() {
 function Shell() {
   const path = usePath()
   const route = routeFor(path)
-  const { recorder, mic, settings, items, connection } = useLive()
+  const { recorder, mic, settings, items, connection, permissions } = useLive()
+  const gaps = setupGaps(settings, permissions)
 
   const recordingTitle =
     route.page === "recording"
@@ -67,48 +64,28 @@ function Shell() {
       navigate("/welcome", { replace: true })
   }, [settings, route.page])
 
-  const idle = !isLive(recorder)
   return (
-    <SidebarProvider>
-      <AppSidebar route={route} />
-      <SidebarInset className="min-w-0">
+    <div className="relative min-h-svh">
+      <div className="app-halo" aria-hidden>
+        <i />
+        <b />
+      </div>
+      <div className="relative z-10 mx-auto flex min-h-svh w-full max-w-[78rem] flex-col gap-4 px-3 pt-3 pb-8 sm:px-6">
+        <TopNav route={route} />
+        {gaps && route.page !== "welcome" && <SetupBanner gaps={gaps} />}
         <RecordingBar state={recorder} mic={mic} />
-        <header className="top-bar flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur-md lg:px-4">
-          <SidebarTrigger />
-          <Separator
-            orientation="vertical"
-            className="mr-1 data-vertical:h-4 data-vertical:self-center"
-          />
-          <Crumbs route={route} name={name} />
-          <div className="ml-auto flex items-center gap-2">
-            {route.page !== "library" && idle && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  run(() => api.start(), { error: "Could not start recording" })
-                }
-              >
-                <CircleIcon className="fill-rec text-rec" />
-                <span className="max-sm:sr-only">Record</span>
-              </Button>
-            )}
-          </div>
-        </header>
         {connection === "lost" && (
           <div
             role="alert"
-            className="flex items-center gap-2 border-b bg-warn-soft px-4 py-2 text-warn-text"
+            className="flex items-center gap-2 rounded-xl px-4 py-2 text-warn-text glass"
           >
             <WifiOffIcon className="size-4" />
             MacRec is not answering. Is it still running in the menu bar? This
             page reconnects by itself.
           </div>
         )}
-        <div
-          className={cn(
-            "mx-auto flex w-full max-w-[72rem] flex-1 flex-col gap-6 px-4 py-6 lg:px-10 lg:py-8"
-          )}
+        <main
+          className="flex w-full flex-1 flex-col gap-6 px-1 pt-2 sm:px-2"
           data-page={route.page}
         >
           {route.page === "library" && <LibraryPage />}
@@ -120,7 +97,7 @@ function Shell() {
           )}
           {route.page === "welcome" && <WelcomePage />}
           {route.page === "missing" && (
-            <Empty className="border">
+            <Empty className="glass">
               <EmptyHeader>
                 <EmptyTitle>No such page</EmptyTitle>
                 <EmptyDescription>
@@ -129,10 +106,10 @@ function Shell() {
               </EmptyHeader>
             </Empty>
           )}
-        </div>
-      </SidebarInset>
+        </main>
+      </div>
       <Toaster position="bottom-right" />
-    </SidebarProvider>
+    </div>
   )
 }
 
@@ -149,46 +126,6 @@ function pageName(route: Route, recordingTitle?: string) {
     default:
       return ""
   }
-}
-
-function Crumbs({ route, name }: { route: Route; name: string }) {
-  const parts: { label: string; href?: string }[] =
-    route.page === "recording"
-      ? [{ label: "Library", href: "/" }, { label: name }]
-      : route.page === "settings"
-        ? [
-            { label: "Settings", href: "/settings/recording" },
-            { label: sectionTitle[route.section] },
-          ]
-        : [{ label: name || "MacRec" }]
-  return (
-    <nav aria-label="Breadcrumb" className="min-w-0">
-      <ol className="flex min-w-0 items-center gap-1.5 text-sm">
-        {parts.map((p, i) => (
-          <li key={i} className="flex min-w-0 items-center gap-1.5">
-            {i > 0 && (
-              <ChevronRightIcon
-                className="size-3.5 shrink-0 text-muted-foreground"
-                aria-hidden
-              />
-            )}
-            {p.href ? (
-              <Link
-                href={p.href}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-              >
-                {p.label}
-              </Link>
-            ) : (
-              <span className="truncate font-medium" aria-current="page">
-                {p.label}
-              </span>
-            )}
-          </li>
-        ))}
-      </ol>
-    </nav>
-  )
 }
 
 function SignedOut() {

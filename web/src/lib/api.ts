@@ -184,6 +184,7 @@ export interface EventMap {
   permissions: Permissions
   settings: Settings
   driveConnect: { ok: boolean; message: string }
+  navigate: { path: string; nonce: string }
 }
 export type EventName = keyof EventMap
 export const eventNames: EventName[] = [
@@ -196,6 +197,7 @@ export const eventNames: EventName[] = [
   "permissions",
   "settings",
   "driveConnect",
+  "navigate",
 ]
 
 // ApiError is an answer that was not 2xx: the server's message in plain
@@ -322,6 +324,12 @@ export const api = {
       clientSecret,
     }),
   driveConnect: () => request<{ started: true }>("POST", "/api/drive/connect"),
+  setPageBusy: (busy: boolean) =>
+    request<void>("PUT", `/api/pages/${pageId}`, { busy }),
+  openInNewTab: (path: string) => request<void>("POST", "/api/open", { path }),
+  // Confirms a "navigate", so the app knows this tab is alive.
+  navigated: (nonce: string) =>
+    request<void>("POST", "/api/navigated", { nonce }),
   driveDisconnect: () => request<Settings>("POST", "/api/drive/disconnect"),
   test: (dest: Destination) =>
     request<{ ok: boolean; message: string }>("POST", `/api/test/${dest}`),
@@ -378,6 +386,14 @@ export function isBusy(r: Pick<Recording, "status">) {
   )
 }
 
+// This tab's id: the app sends "navigate" only to an idle tab, by this id.
+export const pageId: string =
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2)
+
 export function eventsUrl(opts: { micPreview?: boolean } = {}) {
-  return opts.micPreview ? "/api/events?micPreview=1" : "/api/events"
+  return opts.micPreview
+    ? "/api/events?micPreview=1"
+    : `/api/events?page=${pageId}`
 }

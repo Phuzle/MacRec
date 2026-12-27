@@ -63,6 +63,7 @@ struct AppSettings: Codable, Equatable {
     var codec: VideoCodec = .hevc
     var countdown = 3
     var cameraBubble = false
+    var cameraDeviceId: String?               // AVCaptureDevice.uniqueID; nil = the default camera
 
     var notifyWhenDone = true
     var copyLinkOnUpload = true

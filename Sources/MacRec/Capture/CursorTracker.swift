@@ -40,9 +40,12 @@ final class CursorTracker {
     func start(windowID: CGWindowID? = nil) {
         events = []; rects = []; tick = 0; self.windowID = windowID; running = true
         sampleWindow()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+        // Common modes: keeps sampling while a menu is open (a default-mode timer pauses then, leaving a gap).
+        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sample("move") }
         }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
         for mask: NSEvent.EventTypeMask in [.leftMouseDown, .rightMouseDown] {
             if let m = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
                 Task { @MainActor in self?.sample("down") }

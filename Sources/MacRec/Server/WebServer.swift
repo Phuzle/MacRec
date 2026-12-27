@@ -26,7 +26,8 @@ final class WebServer: ObservableObject {
         #if DEBUG
         dev = ProcessInfo.processInfo.environment["MACREC_DEV_ORIGIN"].flatMap { $0.isEmpty ? nil : $0 }
         #endif
-        access = AccessControl(port: Self.ports.lowerBound, devOrigin: dev)
+        access = AccessControl(port: Self.ports.lowerBound, devOrigin: dev,
+                               store: Paths.support.appendingPathComponent("web-sessions.json"))
     }
 
     func start() {

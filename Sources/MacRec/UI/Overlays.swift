@@ -68,16 +68,21 @@ enum RegionSelector {
 
 // MARK: HUD (hidden from recordings via sharingType = .none)
 
-/// The floating recording controls: a 220×44 capsule you can drag anywhere outside the menu bar.
-/// It remembers where it was left, per Mac (and per `MACREC_PROFILE`).
+/// The floating recording controls. Drag them anywhere outside the menu bar; shrink them to a dot, which docks to
+/// the nearest side of the screen and opens again on a click. Both remember where they were left, per Mac (and per
+/// `MACREC_PROFILE`), and whether the dot was chosen.
 @MainActor
 final class HUDPanel: NSObject, NSWindowDelegate {
-    static let size = NSSize(width: 220, height: 44)
-    private static let originKey = "macrec.hudOrigin"
+    static let size = NSSize(width: 520, height: 64)
+    static let dotSize = NSSize(width: 46, height: 46)
+    private static let originKey = "macrec.hudOrigin", dotOriginKey = "macrec.hudDotOrigin", dotKey = "macrec.hudDot"
     private var panel: NSPanel?
     private var saveWork: DispatchWorkItem?
+    private weak var ctl: RecorderController?
+    private(set) var isDot = false
 
     func show(_ ctl: RecorderController) {
+        self.ctl = ctl
         if panel == nil {
             let p = NSPanel(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
@@ -85,10 +90,11 @@ final class HUDPanel: NSObject, NSWindowDelegate {
             p.sharingType = .none
             p.hidesOnDeactivate = false
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            p.contentView = NSHostingView(rootView: HUDView(ctl: ctl))
-            p.setFrameOrigin(Self.restoredOrigin())
+            p.appearance = NSAppearance(named: .darkAqua)
             p.delegate = self
             panel = p
+            isDot = Profile.defaults.bool(forKey: Self.dotKey)
+            layout()
         }
         panel?.orderFrontRegardless()
     }
@@ -98,9 +104,30 @@ final class HUDPanel: NSObject, NSWindowDelegate {
         panel?.orderOut(nil); panel?.delegate = nil; panel = nil
     }
 
-    // Moves arrive many times during a drag; settle (keep clear of the menu bar, save) once it stops.
+    func setDot(_ on: Bool) {
+        guard on != isDot else { return }
+        saveWork?.cancel(); saveWork = nil
+        isDot = on
+        Profile.defaults.set(on, forKey: Self.dotKey)
+        layout()
+    }
+
+    private func layout() {
+        guard let p = panel, let ctl else { return }
+        if isDot {
+            p.contentView = NSHostingView(rootView: HUDDot(ctl: ctl, onOpen: { [weak self] in self?.setDot(false) },
+                                                           onMoved: { [weak self] in self?.settle() }))
+            p.setFrame(NSRect(origin: Self.restoredOrigin(dot: true), size: Self.dotSize), display: true)
+        } else {
+            p.contentView = NSHostingView(rootView: HUDView(ctl: ctl, onShrink: { [weak self] in self?.setDot(true) }))
+            p.setFrame(NSRect(origin: Self.restoredOrigin(dot: false), size: Self.size), display: true)
+        }
+    }
+
+    // Moves arrive many times during a drag; settle (keep clear of the menu bar, dock the dot, save) once it stops.
     nonisolated func windowDidMove(_ notification: Notification) {
         MainActor.assumeIsolated {
+            guard !isDot else { return }   // the dot settles itself when the mouse is let go
             saveWork?.cancel()
             let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.settle() } }
             saveWork = w
@@ -110,30 +137,47 @@ final class HUDPanel: NSObject, NSWindowDelegate {
 
     private func settle() {
         guard let p = panel else { return }
-        let o = Self.clamped(p.frame)
-        if o != p.frame.origin { p.setFrameOrigin(o) }
-        Profile.defaults.set(NSStringFromPoint(o), forKey: Self.originKey)
+        var o = Self.clamped(p.frame)
+        if isDot { o = Self.docked(NSRect(origin: o, size: p.frame.size)) }
+        if o != p.frame.origin {
+            NSAnimationContext.runAnimationGroup { c in
+                c.duration = 0.18
+                p.animator().setFrameOrigin(o)
+            }
+        }
+        Profile.defaults.set(NSStringFromPoint(o), forKey: isDot ? Self.dotOriginKey : Self.originKey)
     }
 
-    private static func restoredOrigin() -> NSPoint {
-        if let s = Profile.defaults.string(forKey: originKey) {
-            return clamped(NSRect(origin: NSPointFromString(s), size: size))
+    private static func restoredOrigin(dot: Bool) -> NSPoint {
+        let size = dot ? dotSize : size
+        if let s = Profile.defaults.string(forKey: dot ? dotOriginKey : originKey) {
+            let r = NSRect(origin: NSPointFromString(s), size: size)
+            return dot ? docked(NSRect(origin: clamped(r), size: size)) : clamped(r)
         }
-        // First time: top centre of the screen with the menu bar, just below it.
         let v = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        return NSPoint(x: v.midX - size.width / 2, y: v.maxY - size.height - 12)
+        // First time: the HUD at the top centre, just below the menu bar; the dot on the right edge, a third down.
+        return dot ? NSPoint(x: v.maxX - size.width - 10, y: v.maxY - v.height / 3)
+                   : NSPoint(x: v.midX - size.width / 2, y: v.maxY - size.height - 12)
     }
 
-    /// Keeps the whole capsule on one screen and out of the menu bar and Dock (`visibleFrame` leaves both out).
-    private static func clamped(_ r: NSRect) -> NSPoint {
-        let screens = NSScreen.screens
+    private static func screen(for r: NSRect) -> NSScreen? {
         let overlap = { (s: NSScreen) -> CGFloat in let i = s.frame.intersection(r); return i.isNull ? 0 : i.width * i.height }
-        guard let screen = screens.max(by: { overlap($0) < overlap($1) }).flatMap({ overlap($0) > 0 ? $0 : nil }) ?? screens.first else {
-            return r.origin
-        }
+        return NSScreen.screens.max(by: { overlap($0) < overlap($1) }).flatMap({ overlap($0) > 0 ? $0 : nil }) ?? NSScreen.screens.first
+    }
+
+    /// Keeps the whole window on one screen and out of the menu bar and Dock (`visibleFrame` leaves both out).
+    private static func clamped(_ r: NSRect) -> NSPoint {
+        guard let screen = screen(for: r) else { return r.origin }
         let v = screen.visibleFrame.insetBy(dx: 6, dy: 6)
         return NSPoint(x: min(max(r.minX, v.minX), v.maxX - r.width),
                        y: min(max(r.minY, v.minY), v.maxY - r.height))
+    }
+
+    /// The dot sits against the nearer side of its screen.
+    static func docked(_ r: NSRect) -> NSPoint {
+        guard let v = screen(for: r)?.visibleFrame else { return r.origin }
+        let x = r.midX < v.midX ? v.minX + 10 : v.maxX - r.width - 10
+        return NSPoint(x: x, y: r.minY)
     }
 }
 
@@ -147,79 +191,248 @@ private struct WindowDragArea: NSViewRepresentable {
     func updateNSView(_ nsView: DragView, context: Context) {}
 }
 
-struct MicMeter: View {
-    var level: Float, warn: String?, on: Bool
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: !on ? "mic.slash.fill" : warn == nil ? "mic.fill" : "exclamationmark.triangle.fill")
-                .font(.system(size: 10, weight: .semibold)).frame(width: 12)
-                .foregroundStyle(on && warn != nil ? Color.orange : Color.white.opacity(0.8))
-            ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.18))
-                Capsule().fill(level > 0.9 ? Color.red : Color.green).frame(width: 20 * CGFloat(min(1, max(0, level))))
-            }.frame(width: 20, height: 4)
+/// The dot's mouse handling: drag to move it, a click (no drag) to open the HUD. Also a button for VoiceOver.
+private struct DotGestureArea: NSViewRepresentable {
+    var label: String
+    var onClick: () -> Void
+    var onMoved: () -> Void
+    final class V: NSView {
+        var onClick: () -> Void = {}, onMoved: () -> Void = {}
+        private var start: NSPoint?, origin: NSPoint?, moved = false
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+        override func mouseDown(with e: NSEvent) { start = NSEvent.mouseLocation; origin = window?.frame.origin; moved = false }
+        override func mouseDragged(with e: NSEvent) {
+            guard let start, let origin, let w = window else { return }
+            let p = NSEvent.mouseLocation
+            if abs(p.x - start.x) + abs(p.y - start.y) > 3 { moved = true; NSCursor.closedHand.set() }
+            if moved { w.setFrameOrigin(NSPoint(x: origin.x + p.x - start.x, y: origin.y + p.y - start.y)) }
         }
-        .opacity(on ? 1 : 0.35)
-        .help(!on ? "Microphone off" : warn ?? "Mic level")
+        override func mouseUp(with e: NSEvent) {
+            defer { start = nil; origin = nil }
+            if moved { onMoved() } else { onClick() }
+        }
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .button }
+        override func accessibilityPerformPress() -> Bool { onClick(); return true }
+    }
+    func makeNSView(context: Context) -> V { let v = V(); update(v); return v }
+    func updateNSView(_ v: V, context: Context) { update(v) }
+    private func update(_ v: V) { v.onClick = onClick; v.onMoved = onMoved; v.setAccessibilityLabel(label); v.toolTip = label }
+}
+
+/// The HUD shrunk: a glowing record light. Drag it anywhere; it docks to the nearest side. Click to open.
+struct HUDDot: View {
+    @ObservedObject var ctl: RecorderController
+    var onOpen: () -> Void
+    var onMoved: () -> Void
+    var body: some View {
+        ZStack {
+            if case .countdown(let n) = ctl.state {
+                Text("\(n)").font(.system(size: 18, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(.white)
+            } else {
+                RecordLight(paused: ctl.state == .paused, size: 14)
+            }
+        }
+        .frame(width: HUDPanel.dotSize.width, height: HUDPanel.dotSize.height)
+        .glassPanel(radius: HUDPanel.dotSize.width / 2)
+        .overlay(DotGestureArea(label: "Recording \(ctl.elapsedText). Click to show the controls; drag to move.",
+                                onClick: onOpen, onMoved: onMoved))
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// A menu that opens under the pointer from a SwiftUI button (NSMenu: arrow keys, checkmarks, separators).
+@MainActor
+enum PopupMenu {
+    struct Item { var title: String; var checked = false; var enabled = true; var separator = false; var action: () -> Void = {} }
+    final class Handler: NSObject {
+        let run: () -> Void
+        init(_ run: @escaping () -> Void) { self.run = run }
+        @objc func fire() { run() }
+    }
+    static func show(_ items: [Item], title: String? = nil) {
+        let m = NSMenu(); m.autoenablesItems = false
+        var handlers: [Handler] = []
+        if let title { let t = NSMenuItem(title: title, action: nil, keyEquivalent: ""); t.isEnabled = false; m.addItem(t) }
+        for it in items {
+            if it.separator { m.addItem(.separator()); continue }
+            let h = Handler(it.action); handlers.append(h)
+            let mi = NSMenuItem(title: it.title, action: #selector(Handler.fire), keyEquivalent: "")
+            mi.target = h; mi.state = it.checked ? .on : .off; mi.isEnabled = it.enabled
+            mi.representedObject = h   // keeps the handler alive while the menu is up
+            m.addItem(mi)
+        }
+        m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        _ = handlers
+    }
+
+    /// The microphone choices; mid-recording they switch without stopping.
+    static func microphone(_ ctl: RecorderController) -> [Item] {
+        let s = SettingsStore.shared.s
+        if ctl.micTrackMissing {
+            return [Item(title: "The mic was off when this recording started", enabled: false)]
+        }
+        let off = ctl.micIsOff
+        let devices = InputDevices.microphones()
+        let chosen = s.micDeviceId.flatMap { id in devices.first { $0.uniqueID == id } }
+        var items = [Item(title: "System default", checked: !off && chosen == nil, action: { ctl.chooseMic(nil) })]
+        if !devices.isEmpty { items.append(Item(title: "", separator: true)) }
+        for d in devices {
+            items.append(Item(title: d.localizedName, checked: !off && chosen?.uniqueID == d.uniqueID, action: { ctl.chooseMic(d.uniqueID) }))
+        }
+        items.append(Item(title: "", separator: true))
+        items.append(Item(title: ctl.engineLive ? "Off (silence until switched back)" : "Off", checked: off, action: { ctl.micOff() }))
+        return items
+    }
+
+    static func camera(_ ctl: RecorderController) -> [Item] {
+        let s = SettingsStore.shared.s
+        let on = ctl.isActive ? ctl.cameraShown : s.cameraBubble
+        let devices = InputDevices.cameras()
+        let chosen = s.cameraDeviceId.flatMap { id in devices.first { $0.uniqueID == id } } ?? devices.first
+        var items = devices.map { d in
+            Item(title: d.localizedName, checked: on && chosen?.uniqueID == d.uniqueID, action: { ctl.chooseCamera(d.uniqueID) })
+        }
+        if items.isEmpty { items.append(Item(title: "No camera found", enabled: false)) }
+        items.append(Item(title: "", separator: true))
+        items.append(Item(title: "Off", checked: !on, action: { ctl.cameraOff() }))
+        return items
     }
 }
 
 struct HUDView: View {
     @ObservedObject var ctl: RecorderController
-    @ObservedObject private var store = SettingsStore.shared   // the shortcuts in the tooltips
-    /// The title3 size (15 pt) with tabular digits.
-    static let timerFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .medium)
-    /// Fixed width for the timer, so the HUD doesn't shift every second: the width of "00:00:00" in the timer's font.
-    static let timerWidth: CGFloat = ceil(NSAttributedString(string: "00:00:00", attributes: [.font: timerFont]).size().width) + 1
+    @ObservedObject private var store = SettingsStore.shared   // shortcuts and devices in the labels
+    var onShrink: () -> Void = {}
+    @State private var levels = [Float](repeating: 0, count: 26)
+
+    static let timerFont = NSFont.monospacedDigitSystemFont(ofSize: 18, weight: .medium)
+    /// Fixed width for the timer, so the HUD doesn't shift every second.
+    static let timerWidth: CGFloat = ceil(NSAttributedString(string: "0:00:00", attributes: [.font: timerFont]).size().width) + 2
 
     var body: some View {
-        HStack(spacing: 8) { content }
-            .padding(.leading, 14).padding(.trailing, 8)
-            .frame(width: HUDPanel.size.width, height: HUDPanel.size.height)
-            .background(WindowDragArea())
-            .background(Capsule().fill(.black.opacity(0.35)))
-            .background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.14)))
-            .clipShape(Capsule())
-            .environment(\.colorScheme, .dark)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) { content }
+            Text(metaLine)
+                .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.white.opacity(0.5))
+                .lineLimit(1).truncationMode(.tail)
+                .padding(.leading, 2)
+        }
+        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 7)
+        .frame(width: HUDPanel.size.width, height: HUDPanel.size.height, alignment: .leading)
+        .background(WindowDragArea())
+        .glassPanel(radius: 20)
+        .environment(\.colorScheme, .dark)
+        // The main queue, not RunLoop.main: a run-loop scheduler pauses while a menu is open (the mic and camera menus).
+        .onReceive(ctl.$micLevel.throttle(for: .milliseconds(70), scheduler: DispatchQueue.main, latest: true)) { v in
+            levels.removeFirst(); levels.append(ctl.state == .recording && !ctl.micIsOff ? v : 0)
+        }
+    }
+
+    private var metaLine: String {
+        let s = store.s
+        var parts: [String] = []
+        parts.append(ctl.micIsOff ? "Mic off" : InputDevices.micName(s))
+        if s.recordSystemAudio { parts.append("System audio") }
+        parts.append(ctl.cameraShown ? InputDevices.cameraName(s) : "No camera")
+        if let w = ctl.micWarning, ctl.state == .recording, !ctl.micIsOff { parts.append(w) }
+        return parts.joined(separator: "  ·  ")
     }
 
     @ViewBuilder private var content: some View {
         switch ctl.state {
         case .countdown(let n):
-            Text("\(n)").font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(.white).frame(width: 22)
+            Text("\(n)").font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(.white).frame(width: 24)
             Text("Starting…").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.7))
             Spacer(minLength: 0)
-            HUDButton(symbol: "xmark", help: "Cancel (\(store.s.recordShortcut.display))") { ctl.cancelCountdown() }
+            deviceButtons
+            iconButton("xmark", "Cancel (\(store.s.recordShortcut.display))") { ctl.cancelCountdown() }
+        case .finishing:
+            ProgressView().controlSize(.small)
+            Text("Saving the recording…").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.8))
+            Spacer(minLength: 0)
         default:
             let paused = ctl.state == .paused
-            let mic = ctl.recordsMic
-            Circle().fill(paused ? Color.orange : Color.red).frame(width: 8, height: 8)
-            Text(ctl.elapsedText).font(Font(Self.timerFont)).foregroundStyle(.white)
+            RecordLight(paused: paused)
+            Text(ctl.elapsedText).font(Font(Self.timerFont)).foregroundStyle(.white.opacity(paused ? 0.55 : 1))
                 .frame(width: Self.timerWidth, alignment: .leading)
-            MicMeter(level: mic && ctl.state == .recording ? ctl.micLevel : 0, warn: ctl.micWarning, on: mic)
-            Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                HUDButton(symbol: paused ? "play.fill" : "pause.fill", help: "\(paused ? "Resume" : "Pause") (\(store.s.pauseShortcut.display))") { ctl.togglePause() }
-                HUDButton(symbol: "stop.fill", help: "Stop (\(store.s.recordShortcut.display))", tint: .red) { Task { await ctl.stop() } }
+                .padding(.leading, 4)
+            Waveform(levels: levels)
+                .frame(maxWidth: .infinity)
+            Rectangle().fill(.white.opacity(0.12)).frame(width: 1, height: 20).padding(.horizontal, 2)
+            deviceButtons
+            iconButton(paused ? "play.fill" : "pause.fill", "\(paused ? "Resume" : "Pause") (\(store.s.pauseShortcut.display))") { ctl.togglePause() }
+            Button { Task { await ctl.stop() } } label: {
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 2).frame(width: 9, height: 9)
+                    Text("Stop").font(.system(size: 13, weight: .semibold))
+                }
+                .padding(.horizontal, 11).frame(height: 32)
             }
-            .disabled(ctl.state == .finishing)
+            .buttonStyle(RaisedButtonStyle(prominent: true))
+            .help("Stop (\(store.s.recordShortcut.display))")
+            Button(action: onShrink) {
+                Image(systemName: "arrow.down.right.and.arrow.up.left").font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.6)).frame(width: 26, height: 32).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help("Shrink to a dot (drag it anywhere)").accessibilityLabel("Shrink to a dot")
         }
+    }
+
+    @ViewBuilder private var deviceButtons: some View {
+        let s = store.s
+        let micOff = ctl.micIsOff
+        menuButton(micOff ? "mic.slash" : "mic", "Microphone: \(micOff ? "off" : InputDevices.micName(s))", dim: micOff) {
+            PopupMenu.show(PopupMenu.microphone(ctl), title: "Microphone")
+        }
+        menuButton(ctl.cameraShown ? "video" : "video.slash", "Camera: \(ctl.cameraShown ? InputDevices.cameraName(s) : "off")", dim: !ctl.cameraShown) {
+            PopupMenu.show(PopupMenu.camera(ctl), title: "Camera")
+        }
+    }
+
+    private func menuButton(_ symbol: String, _ help: String, dim: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
+                Image(systemName: "chevron.up").font(.system(size: 7, weight: .bold)).opacity(0.7)
+            }
+            .foregroundStyle(.white.opacity(dim ? 0.45 : 0.95))
+            .padding(.horizontal, 8).frame(height: 32)
+        }
+        .buttonStyle(RaisedButtonStyle())
+        .help(help).accessibilityLabel(help)
+    }
+
+    private func iconButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .bold)).frame(width: 32, height: 32)
+        }
+        .buttonStyle(RaisedButtonStyle())
+        .help(help).accessibilityLabel(help)
     }
 }
 
-private struct HUDButton: View {
-    var symbol: String, help: String, tint: Color? = nil
-    var action: () -> Void
+/// The mic's recent levels as lit bars, fading out at both ends.
+struct Waveform: View {
+    var levels: [Float]
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(tint ?? Color.white.opacity(0.16)))
-                .contentShape(Circle())
+        HStack(alignment: .center, spacing: 2.5) {
+            ForEach(levels.indices, id: \.self) { i in
+                let v = CGFloat(min(1, max(0, levels[i])))
+                Capsule()
+                    .fill(LinearGradient(colors: [Theme.ember, Theme.ember.opacity(0.5)], startPoint: .top, endPoint: .bottom))
+                    .frame(width: 2.5, height: max(3, v * 26))
+                    .shadow(color: Theme.ember.opacity(Double(v) * 0.8), radius: 4)
+            }
         }
-        .buttonStyle(.plain).help(help).accessibilityLabel(help)
+        .frame(height: 28)
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15),
+                                     .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
+                             startPoint: .leading, endPoint: .trailing))
+        .animation(.linear(duration: 0.07), value: levels)
+        .accessibilityHidden(true)
     }
 }
 
@@ -230,10 +443,25 @@ final class CameraBubble {
     private var panel: NSPanel?
     private var session: AVCaptureSession?
 
-    func show() async {
-        guard panel == nil else { return }
-        guard await AVCaptureDevice.requestAccess(for: .video),
-              let dev = AVCaptureDevice.default(for: .video),
+    var isShown: Bool { panel != nil }
+
+    nonisolated static func cameras() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera],
+                                         mediaType: .video, position: .unspecified).devices
+    }
+
+    /// Bumped by every show and hide: a show that was waiting on camera access gives up if anything came after it
+    /// (camera off, Stop, another camera picked), so no bubble or camera is left on.
+    private var generation = 0
+
+    /// Shows the bubble with `deviceID` (nil or unplugged: the default camera); if it's already up, switches camera
+    /// in place, keeping where it was left.
+    func show(deviceID: String? = nil) async {
+        let keep = panel?.frame.origin
+        hide()
+        let gen = generation
+        guard await AVCaptureDevice.requestAccess(for: .video), gen == generation,
+              let dev = deviceID.flatMap({ AVCaptureDevice(uniqueID: $0) }) ?? AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: dev) else { return }
         let s = AVCaptureSession(); s.sessionPreset = .high
         if s.canAddInput(input) { s.addInput(input) }
@@ -254,13 +482,15 @@ final class CameraBubble {
         layer.connection?.isVideoMirrored = true
         v.layer?.addSublayer(layer)
         p.contentView = v
-        if let sc = NSScreen.main { p.setFrameOrigin(NSPoint(x: sc.visibleFrame.minX + 40, y: sc.visibleFrame.minY + 40)) }
+        if let keep { p.setFrameOrigin(keep) }
+        else if let sc = NSScreen.main { p.setFrameOrigin(NSPoint(x: sc.visibleFrame.minX + 40, y: sc.visibleFrame.minY + 40)) }
         p.orderFrontRegardless()
         panel = p
         DispatchQueue.global().async { s.startRunning() }
     }
 
     func hide() {
+        generation += 1
         if let s = session { DispatchQueue.global().async { s.stopRunning() } }
         session = nil; panel?.orderOut(nil); panel = nil
     }

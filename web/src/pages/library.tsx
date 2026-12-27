@@ -1,11 +1,16 @@
 import * as React from "react"
-import { CircleIcon, SearchIcon, XIcon } from "lucide-react"
+import {
+  CircleIcon,
+  LayoutGridIcon,
+  ListIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react"
 
 import { DeleteDialog } from "@/components/delete-dialog"
-import { PageHeader } from "@/components/page"
+import { LatestRecording } from "@/components/latest-recording"
 import { RecordingCard, type CardActions } from "@/components/recording-card"
-import { StorageSummary } from "@/components/storage-summary"
-import { Button } from "@/components/ui/button"
+import { RecordingList } from "@/components/recording-row"
 import {
   Empty,
   EmptyDescription,
@@ -17,24 +22,22 @@ import { Input } from "@/components/ui/input"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { api, type Recording } from "@/lib/api"
-import { run } from "@/lib/actions"
+import { type Recording } from "@/lib/api"
 import { plural, shortcutKeys } from "@/lib/format"
 import { asFilter, counts, filterLabel, filters, visible } from "@/lib/library"
 import { setSearchParams, useSearchParam } from "@/lib/router"
-import { useFetch } from "@/lib/use-fetch"
 import { useLive } from "@/lib/use-live"
 import { useRecordingActions } from "@/lib/use-recording-actions"
 
 export function LibraryPage() {
-  const { items, settings, recorder } = useLive()
+  const { items, settings } = useLive()
   const filter = asFilter(useSearchParam("filter"))
   const urlQuery = useSearchParam("q") ?? ""
   const [query, setQuery] = React.useState(urlQuery)
   const deferred = React.useDeferredValue(query)
   const actions = useRecordingActions()
   const [deleting, setDeleting] = React.useState<Recording | null>(null)
-  const storage = useFetch(() => api.storage(), [items?.length])
+  const [view, setView] = useView()
   const search = React.useRef<HTMLInputElement>(null)
 
   // The query goes into the address a moment after typing stops.
@@ -73,33 +76,33 @@ export function LibraryPage() {
 
   const n = items ? counts(items) : undefined
   const shown = items ? visible(items, filter, deferred) : undefined
-  const idle = !recorder || recorder.phase === "idle"
+  const latest =
+    items && filter === "all" && !deferred.trim()
+      ? [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+      : undefined
 
   return (
     <>
-      <PageHeader
-        title="Library"
-        summary={
-          items
-            ? `${plural(items.length, "recording")}${n?.failed ? `, ${n.failed} failed` : ""}`
-            : " "
-        }
-        actions={
-          <Button
-            onClick={() =>
-              run(() => api.start(), { error: "Could not start recording" })
-            }
-            disabled={!idle}
-          >
-            <CircleIcon className="fill-rec text-rec" />
-            New recording
-          </Button>
-        }
-      />
+      {latest && (
+        <LatestRecording
+          recording={latest}
+          actions={cardActions}
+          canUpload={canUpload}
+        />
+      )}
+      <h1 className="sr-only">Library</h1>
       <div className="flex flex-wrap items-center gap-3">
+        <h2 className="mr-1 text-lg font-semibold tracking-tight">
+          {filter === "all" ? "All recordings" : filterLabel[filter]}
+          {items && (
+            <span className="ml-2 text-sm font-normal text-muted-foreground tabular-nums">
+              {plural(shown?.length ?? 0, "recording")}
+            </span>
+          )}
+        </h2>
         <ToggleGroup
           type="single"
-          variant="outline"
+          className="rounded-xl p-0.5 well"
           value={filter}
           onValueChange={(v) =>
             v && setSearchParams({ filter: v === "all" ? undefined : v })
@@ -107,7 +110,11 @@ export function LibraryPage() {
           aria-label="Show"
         >
           {filters.map((f) => (
-            <ToggleGroupItem key={f} value={f} className="gap-1.5 px-3">
+            <ToggleGroupItem
+              key={f}
+              value={f}
+              className="h-7 gap-1.5 rounded-[10px]! border-0 px-3"
+            >
               {filterLabel[f]}
               {n && (
                 <span className="text-xs text-muted-foreground tabular-nums">
@@ -117,7 +124,7 @@ export function LibraryPage() {
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <div className="relative ml-auto w-full sm:w-64">
+        <div className="relative ml-auto w-full sm:w-60">
           <SearchIcon
             className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
             aria-hidden
@@ -147,6 +154,30 @@ export function LibraryPage() {
             </Kbd>
           )}
         </div>
+        <ToggleGroup
+          type="single"
+          className="rounded-xl p-0.5 well"
+          value={view}
+          onValueChange={(v) => v && setView(v as View)}
+          aria-label="View"
+        >
+          <ToggleGroupItem
+            value="cards"
+            aria-label="Cards"
+            title="Cards"
+            className="size-7 rounded-[10px]! border-0 p-0"
+          >
+            <LayoutGridIcon className="size-3.5" />
+          </ToggleGroupItem>
+          <ToggleGroupItem
+            value="list"
+            aria-label="List"
+            title="List"
+            className="size-7 rounded-[10px]! border-0 p-0"
+          >
+            <ListIcon className="size-3.5" />
+          </ToggleGroupItem>
+        </ToggleGroup>
       </div>
 
       {!shown ? (
@@ -164,8 +195,14 @@ export function LibraryPage() {
           query={deferred}
           shortcut={settings?.shortcutRecord}
         />
+      ) : view === "list" ? (
+        <RecordingList
+          items={shown}
+          actions={cardActions}
+          canUpload={canUpload}
+        />
       ) : (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-5 gap-y-7">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
           {shown.map((r) => (
             <RecordingCard
               key={r.id}
@@ -176,14 +213,6 @@ export function LibraryPage() {
           ))}
         </div>
       )}
-
-      <section
-        aria-label="Storage"
-        className="mt-auto flex flex-col gap-3 border-t pt-5"
-      >
-        <h2 className="section-title">Storage</h2>
-        <StorageSummary storage={storage.data} />
-      </section>
 
       <DeleteDialog
         recording={deleting}
@@ -199,6 +228,22 @@ export function LibraryPage() {
   )
 }
 
+type View = "cards" | "list"
+
+// useView: cards or list, remembered in this browser.
+function useView(): [View, (v: View) => void] {
+  const [view, setView] = React.useState<View>(() =>
+    localStorage.getItem("macrec.view") === "list" ? "list" : "cards"
+  )
+  return [
+    view,
+    (v) => {
+      localStorage.setItem("macrec.view", v)
+      setView(v)
+    },
+  ]
+}
+
 function EmptyLibrary({
   filtered,
   query,
@@ -210,7 +255,7 @@ function EmptyLibrary({
 }) {
   if (filtered)
     return (
-      <Empty className="border">
+      <Empty className="rounded-2xl glass">
         <EmptyHeader>
           <EmptyTitle>Nothing here</EmptyTitle>
           <EmptyDescription>
@@ -222,7 +267,7 @@ function EmptyLibrary({
       </Empty>
     )
   return (
-    <Empty className="border">
+    <Empty className="rounded-2xl glass">
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <CircleIcon className="fill-rec text-rec" />
@@ -237,10 +282,10 @@ function EmptyLibrary({
                   <Kbd key={k}>{k}</Kbd>
                 ))}
               </KbdGroup>{" "}
-              anywhere to start, or use New recording above.
+              anywhere to start, or use Record above.
             </>
           ) : (
-            "Use New recording above, or the menu bar."
+            "Use Record above, or the menu bar."
           )}
         </EmptyDescription>
       </EmptyHeader>

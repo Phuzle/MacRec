@@ -24,6 +24,7 @@ import { LogDialog } from "@/components/log-dialog"
 import { Facts, PageHeader } from "@/components/page"
 import { StatusChip } from "@/components/status-chip"
 import { TrimEditor } from "@/components/trim-editor"
+import { useBusy } from "@/lib/busy"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -139,15 +140,16 @@ function RecordingView({
   const src = r.media[source] ?? r.media.final ?? r.media.raw ?? r.media.stream
   const [videoDuration, setVideoDuration] = React.useState<number>()
   const [time, setTime] = React.useState(0)
-  const length = videoDuration ?? r.duration
+  // The trim is on the raw capture's timeline, the length the server checks
+  // it against; the export playing at first is already trimmed (shorter).
+  const length = r.duration > 0 ? r.duration : (videoDuration ?? 0)
   const saved: Trim = r.trim
     ? {
         start: Math.min(r.trim.start, length),
         end: Math.min(r.trim.end, length),
       }
     : { start: 0, end: length }
-  // Until a handle moves, the trim is the saved one (fitted to the video's
-  // real length once that is known).
+  // Until a handle moves, the trim is the saved one.
   const [draft, setDraft] = React.useState<Trim | null>(null)
   const trimTouched = draft !== null
   const trim = draft ?? saved
@@ -160,6 +162,8 @@ function RecordingView({
     trimTouched &&
     (Math.abs(trim.start - saved.start) > 0.05 ||
       Math.abs(trim.end - saved.end) > 0.05)
+  // An unsaved trim: "Open MacRec" opens a new tab instead of replacing this one.
+  useBusy(trimDirty)
 
   const seek = (t: number) => {
     const v = video.current
@@ -707,6 +711,7 @@ function TitleEdit({
 }) {
   const [value, setValue] = React.useState(r.title)
   const [editing, setEditing] = React.useState(false)
+  useBusy(editing && value !== r.title)
   const shown = editing ? value : r.title
   return (
     <input

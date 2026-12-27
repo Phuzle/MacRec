@@ -46,6 +46,48 @@ final class RecorderController: ObservableObject {
     private var engineRef = RecordingEngine()
 
     var isActive: Bool { state != .idle }
+
+    // MARK: Devices, also mid-recording (the HUD's mic and camera menus)
+
+    /// The mic is silenced for now (mid-recording "Off"): the track keeps going, as silence.
+    @Published private(set) var micMuted = false
+    /// True once this recording's engine is capturing. Before that (the countdown), the mic menus change the
+    /// settings the recording will start with; after it, they change the running capture.
+    @Published private(set) var engineLive = false
+    /// A recording that started without the mic has no mic track, so the mic can't be turned on until the next one.
+    var micTrackMissing: Bool { engineLive && !engineRef.hasMicTrack }
+    /// Whether the mic is off: for the next recording (Settings) or, while capturing, for this one.
+    var micIsOff: Bool { engineLive ? (!engineRef.hasMicTrack || micMuted) : !store.s.recordMic }
+    var cameraShown: Bool { bubble.isShown }
+
+    /// Picks a microphone (nil: the system default). While capturing it switches without stopping.
+    func chooseMic(_ id: String?) {
+        store.s.micDeviceId = id
+        guard engineLive else { store.s.recordMic = true; return }
+        guard engineRef.hasMicTrack else { return }
+        micMuted = false
+        engineRef.setMicMuted(false)
+        Task { do { try await engineRef.switchMicrophone(to: id) } catch { lastError = "Couldn't switch the microphone: \(error.localizedDescription)" } }
+    }
+
+    /// Mic off: the next recordings go without it (also the one counting down); a running one carries on in silence.
+    func micOff() {
+        guard engineLive else { store.s.recordMic = false; return }
+        micMuted = true
+        engineRef.setMicMuted(true)
+    }
+
+    /// Picks a camera for the bubble and shows it (also mid-recording, where the bubble is part of the picture).
+    func chooseCamera(_ id: String?) {
+        store.s.cameraDeviceId = id
+        store.s.cameraBubble = true
+        if isActive { Task { await bubble.show(deviceID: id); objectWillChange.send() } }
+    }
+
+    func cameraOff() {
+        store.s.cameraBubble = false
+        if isActive { bubble.hide(); objectWillChange.send() }
+    }
     /// The one timer format, shared by the menu bar, the menu and the HUD.
     var elapsedText: String { Self.format(elapsed) }
     static func format(_ seconds: TimeInterval) -> String {
@@ -123,7 +165,8 @@ final class RecorderController: ObservableObject {
             displayFrame = CGRect(x: d.frame.minX + p.rect.minX, y: d.frame.minY + p.rect.minY, width: p.rect.width, height: p.rect.height)
         }
 
-        if s.cameraBubble { await bubble.show() }
+        micMuted = false
+        if s.cameraBubble { await bubble.show(deviceID: s.cameraDeviceId) }
 
         // Countdown
         if s.countdown > 0 {
@@ -142,6 +185,11 @@ final class RecorderController: ObservableObject {
             guard case .countdown = state else { return }   // cancelled
         }
 
+        // The mic menus work during the countdown: start with what they say now.
+        var settings = s
+        settings.recordMic = store.s.recordMic
+        settings.micDeviceId = store.s.micDeviceId
+
         // Output location
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd_HHmmss"
         let folder = f.string(from: Date())
@@ -159,19 +207,21 @@ final class RecorderController: ObservableObject {
         }
         engineRef = eng
         micLevel = 0; micWarning = nil; lastLoud = Date(); lastClip = .distantPast
-        if s.recordMic { eng.onMicLevel = { [weak self] pk in Task { @MainActor in self?.handleMic(pk) } } }
+        if settings.recordMic { eng.onMicLevel = { [weak self] pk in Task { @MainActor in self?.handleMic(pk) } } }
         do {
-            try await eng.start(CaptureRequest(source: source, region: regionRect, settings: s), to: rawURL)
+            try await eng.start(CaptureRequest(source: source, region: regionRect, settings: settings), to: rawURL)
         } catch {
             lastError = "Could not start: \(error.localizedDescription)"
             teardown(); return
         }
+        engineLive = true
         current = (UUID(), folder, displayFrame ?? .zero)
         if case .window(let w) = source { cursor.start(windowID: w.windowID) } else { cursor.start() }
         accumulated = 0; runningSince = Date(); elapsed = 0
         state = .recording
         hud.show(self)
-        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        // Common modes: the timers and the disk check keep going while a menu is open.
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.elapsed = self.accumulated + (self.runningSince.map { Date().timeIntervalSince($0) } ?? 0)
@@ -184,6 +234,8 @@ final class RecorderController: ObservableObject {
                 }
             }
         }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     /// Starts a recording without waiting for the countdown or the capture to begin (the web UI's Record button).
@@ -253,6 +305,7 @@ final class RecorderController: ObservableObject {
     private func teardown() {
         timer?.invalidate(); timer = nil
         hud.hide(); bubble.hide()
+        engineLive = false; micMuted = false
         current = nil; state = .idle; elapsed = 0
     }
 }

@@ -38,6 +38,41 @@ final class Clock: @unchecked Sendable {
         #expect(a.redeem(late) == nil)
     }
 
+    @Test func sessionsSurviveAnAppRestart() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("macrec-sessions-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = dir.appendingPathComponent("web-sessions.json")
+        let clock = Clock()
+        let first = AccessControl(port: 7341, store: store, now: { clock.now })
+        let s = try #require(first.redeem(first.makeToken()))
+        // A new instance (the app reopened) reads the same file.
+        let second = AccessControl(port: 7341, store: store, now: { clock.now })
+        #expect(second.isSession(s))
+        #expect(!second.isSession("made-up"))
+        // Only the hash is on disk, and only the owner can read it.
+        let text = try String(contentsOf: store, encoding: .utf8)
+        #expect(!text.contains(s))
+        #expect(text.contains(AccessControl.hash(s)))
+        let mode = try FileManager.default.attributesOfItem(atPath: store.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+    }
+
+    @Test func sessionsExpireThirtyDaysAfterLastUse() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("macrec-sessions-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = dir.appendingPathComponent("web-sessions.json")
+        let clock = Clock()
+        let a = AccessControl(port: 7341, store: store, now: { clock.now })
+        let s = try #require(a.redeem(a.makeToken()))
+        clock.advance(20 * 86400)
+        #expect(a.isSession(s), "used on day 20: lasts until day 50")
+        clock.advance(25 * 86400)
+        #expect(AccessControl(port: 7341, store: store, now: { clock.now }).isSession(s), "day 45, after a restart")
+        clock.advance(31 * 86400)
+        #expect(!a.isSession(s))
+        #expect(!AccessControl(port: 7341, store: store, now: { clock.now }).isSession(s))
+    }
+
     @Test func unknownSessionsAreRefused() {
         let a = AccessControl(port: 7341)
         #expect(!a.isSession(nil))
@@ -113,8 +148,8 @@ final class Clock: @unchecked Sendable {
             #expect(set.hasPrefix("macrec_session="))
             #expect(set.contains("HttpOnly"))
             #expect(set.contains("SameSite=Strict"))
+            #expect(set.contains("Max-Age=2592000"), "the cookie outlives a browser or app restart")
             #expect(set.contains("Path=/"))
-            #expect(!set.lowercased().contains("max-age") && !set.lowercased().contains("expires"), "session cookie")
             let value = String(set.split(separator: ";")[0])
 
             let ok = try await client.execute(uri: "/api/ping", method: .get, headers: [.cookie: value])
@@ -189,6 +224,23 @@ final class Clock: @unchecked Sendable {
             let get = try await client.execute(uri: "/api/ping", method: .get, headers: [.cookie: c])
             #expect(get.status == .ok, "reads need no Origin")
             #expect(get.headers[.accessControlAllowOrigin] == nil, "no CORS headers")
+            let otherPage = try await client.execute(uri: "/api/events", method: .get, headers: [.cookie: c, .origin: "http://127.0.0.1:5500"])
+            #expect(Self.errorCode(otherPage) == "forbidden_origin", "another local page can't hold an event stream")
+        }
+    }
+
+    @Test func theCookieIsRenewedWhenTheSessionIs() async throws {
+        let clock = Clock()
+        let access = AccessControl(port: 7341, extraHosts: ["localhost"], now: { clock.now })
+        let c = Self.cookie(access)
+        #expect(access.checkSession(String(c.split(separator: "=")[1])) == .valid, "used again the same day: nothing to renew")
+        try await Self.app(access: access).test(.router) { client in
+            let same = try await client.execute(uri: "/api/ping", method: .get, headers: [.cookie: c])
+            #expect(same.headers[values: .setCookie].isEmpty)
+            clock.advance(3 * 86400)
+            let later = try await client.execute(uri: "/api/ping", method: .get, headers: [.cookie: c])
+            let set = later.headers[values: .setCookie].joined()
+            #expect(set.contains(c) && set.contains("Max-Age=2592000"), "a fresh Max-Age, so the browser keeps it as long as the server does")
         }
     }
 

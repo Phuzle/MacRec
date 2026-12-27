@@ -3,9 +3,9 @@ import AVFoundation
 import Combine
 import ScreenCaptureKit
 
-/// The menu bar item: an `NSStatusItem` with a real `NSMenu`, so choosing an item always closes the menu
-/// and the arrow keys, Return and Esc work. The menu is rebuilt each time it opens; while it is open,
-/// the timer and the source lists update in place.
+/// The menu bar item. A click opens the glass panel (`MenuPanel`); a right-click or Control-click opens the
+/// classic `NSMenu`, which has every command and works fully from the keyboard. The menu is rebuilt each time it
+/// opens; while it is open, the timer and the source lists update in place.
 @MainActor
 final class StatusMenuController: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -32,7 +32,9 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         super.init()
         menu.delegate = self
         menu.autoenablesItems = false
-        item.menu = menu
+        item.button?.target = self
+        item.button?.action = #selector(clicked(_:))
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         // AppKit keeps the item's position and visibility in the app's own defaults under this name, which
         // no suite can redirect; a profile gets its own name so a test run never moves the real app's icon.
         if let p = Profile.name { item.autosaveName = "MacRec-\(p)" }
@@ -47,6 +49,20 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.refreshSources() } }
         }.store(in: &subs)
         Task { await ctl.catalog.refresh() }
+    }
+
+    let panel = MenuPanel()
+
+    @objc private func clicked(_ sender: NSStatusBarButton) {
+        let e = NSApp.currentEvent
+        if e?.type == .rightMouseUp || e?.modifierFlags.contains(.control) == true {
+            panel.close()
+            item.menu = menu
+            sender.performClick(nil)   // opens the menu; it's taken away again so the next click opens the panel
+            item.menu = nil
+        } else {
+            panel.toggle(from: sender)
+        }
     }
 
     private func queueRefresh() {
@@ -365,33 +381,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
 
     // MARK: Problems
 
-    private struct Problem { var text: String; var fix: String?; var fixURL: String? }
-
-    private func problems() -> [Problem] {
-        var out: [Problem] = []
-        let s = store.s
-        let screenOK = ScreenPermission.granted
-        if !screenOK {
-            out.append(Problem(text: "Screen Recording access is off", fix: "Fix…", fixURL: Pane.screen))
-        }
-        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
-        if s.recordMic, mic == .denied || mic == .restricted {
-            out.append(Problem(text: "Microphone access is off", fix: "Fix…", fixURL: Pane.microphone))
-        }
-        let cam = AVCaptureDevice.authorizationStatus(for: .video)
-        if s.cameraBubble, cam == .denied || cam == .restricted {
-            out.append(Problem(text: "Camera access is off", fix: "Fix…", fixURL: Pane.camera))
-        }
-        if let e = ctl.lastError, !(e.contains("Screen Recording") && !screenOK) {
-            if e.contains("Screen Recording") { out.append(Problem(text: e, fix: "Fix…", fixURL: Pane.screen)) }
-            else if e.localizedCaseInsensitiveContains("disk space") { out.append(Problem(text: e, fix: "Fix…", fixURL: Pane.storage)) }
-            else { out.append(Problem(text: e, fix: nil, fixURL: nil)) }
-        }
-        return out
-    }
-
     private func addProblems() {
-        let list = problems()
+        let list = MenuProblems.current(ctl, store.s)
         guard !list.isEmpty else { return }
         menu.addItem(.separator())
         for p in list {
@@ -399,8 +390,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
             i.attributedTitle = NSAttributedString(string: Self.wrap(p.text, width: 46),
                                                    attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.secondaryLabelColor])
             i.toolTip = p.text
-            if let fix = p.fix, let url = p.fixURL {
-                let f = add(fix, #selector(openFix(_:)), symbol: nil)
+            if let url = p.fixURL {
+                let f = add("Fix…", #selector(openFix(_:)), symbol: nil)
                 f.representedObject = url
                 f.indentationLevel = 1
             }
@@ -419,14 +410,6 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         }
         if !line.isEmpty { lines.append(line) }
         return lines.joined(separator: "\n")
-    }
-
-    /// System Settings pages for the "Fix…" items.
-    enum Pane {
-        static let screen = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
-        static let microphone = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
-        static let camera = "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"
-        static let storage = "x-apple.systempreferences:com.apple.settings.Storage"
     }
 
     // MARK: Actions
@@ -472,8 +455,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     @objc private func openSettings() { AppRouter.openSettings() }
     @objc private func quit() { NSApp.terminate(nil) }
     @objc private func openFix(_ sender: NSMenuItem) {
-        guard let s = sender.representedObject as? String, let url = URL(string: s) else { return }
-        NSWorkspace.shared.open(url)
+        guard let s = sender.representedObject as? String else { return }
+        MenuProblems.fix(s)
     }
     @objc private func dismissError() { ctl.lastError = nil }
 }

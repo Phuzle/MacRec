@@ -73,18 +73,47 @@ final class EventHub: @unchecked Sendable {
         lock.withLock { if busy { busyPages.insert(page) } else { busyPages.remove(page) } }
     }
 
-    /// Sends to the idle page that connected last, so "Open MacRec" reuses one tab instead of opening another.
-    /// Returns false when no page is open, or every open page is busy (then the app opens a new tab).
-    @discardableResult
-    func sendToNewestPage<T: Encodable>(_ event: String, _ payload: T) -> Bool {
-        let raw = SSE.frame(event, payload)
-        return lock.withLock {
-            let idle = subscribers.values.filter { !$0.micPreview && !($0.page.map(busyPages.contains) ?? false) }
-            guard let s = idle.max(by: { $0.since < $1.since }) else { return false }
-            s.continuation.yield(raw)
-            return true
-        }
+    /// Navigations sent to a page and not yet confirmed by it, by nonce.
+    private var pendingAcks: [String: CheckedContinuation<Bool, Never>] = [:]
+
+    /// The idle page that connected last: only pages of the web UI (they connect with a page id), never a
+    /// mic-preview stream or a stream without an id (some other local page holding the cookie).
+    private func newestIdlePage() -> (UUID, Subscriber)? {
+        subscribers.filter { !$0.value.micPreview && $0.value.page.map { !busyPages.contains($0) } == true }
+            .max { $0.value.since < $1.value.since }
+            .map { ($0.key, $0.value) }
     }
+
+    /// Sends `navigate` to the newest idle page and waits (up to `timeout`) for it to confirm through `ack`, so
+    /// "Open MacRec" reuses one tab instead of opening another. Returns the nonce the page confirmed (it puts
+    /// `#macrec-<nonce>` in its address for a moment, which finds its tab), or nil when no page is open, every page
+    /// is busy, or the page didn't answer: a closed tab whose stream the server hasn't noticed yet, which is
+    /// dropped. Then the app opens a new tab.
+    func navigateNewestPage(path: String, timeout: TimeInterval = 1.5) async -> String? {
+        guard let (id, sub) = lock.withLock({ newestIdlePage() }) else { return nil }
+        let nonce = UUID().uuidString.lowercased()
+        let ok = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            lock.withLock { pendingAcks[nonce] = c }
+            sub.continuation.yield(SSE.frame("navigate", NavigateDTO(path: path, nonce: nonce)))
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in self?.resolve(nonce, false) }
+        }
+        if ok { return nonce }
+        unsubscribe(id)
+        return nil
+    }
+
+    /// The page confirms a `navigate`. Returns false for an unknown or expired nonce.
+    @discardableResult
+    func ack(_ nonce: String) -> Bool { resolve(nonce, true) }
+
+    @discardableResult
+    private func resolve(_ nonce: String, _ value: Bool) -> Bool {
+        guard let c = lock.withLock({ pendingAcks.removeValue(forKey: nonce) }) else { return false }
+        c.resume(returning: value)
+        return true
+    }
+
+    struct NavigateDTO: Encodable, Sendable { let path: String; let nonce: String }
 
     /// `progress` events: at most 4 a second per recording.
     func publishProgress(id: String, progress: Double, now: Date = Date()) {

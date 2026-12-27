@@ -19,25 +19,34 @@ enum WebUI {
         WebServer.shared.onReady { r in
             switch r {
             case .success(let port):
-                // A page is already open: send it there and bring its tab forward, instead of a new tab.
-                if reuse, WebServer.shared.hub.sendToNewestPage("navigate", NavigateDTO(path: AccessControl.safeNext(path))) {
-                    if printOnly { print("MacRec would reuse the open page: \(path)"); fflush(stdout) }
-                    else { BrowserTab.bringForward(origin: "http://127.0.0.1:\(port)") }
+                // A page is already open and idle: it goes there, and its tab comes forward, instead of a new tab.
+                if reuse {
+                    Task { @MainActor in
+                        let target = AccessControl.safeNext(path)
+                        if let nonce = await WebServer.shared.hub.navigateNewestPage(path: target) {
+                            if printOnly { print("MacRec would reuse the open page: \(path)"); fflush(stdout) }
+                            else { BrowserTab.bringForward(marker: "#macrec-\(nonce)") }
+                        } else {
+                            openNewTab(port: port, path: path)
+                        }
+                    }
                     return
                 }
-                guard let u = signInURL(port: port, path: path) else { return }
-                if printOnly { print("MacRec would open: \(u.absoluteString)"); fflush(stdout) } else { NSWorkspace.shared.open(u) }
+                openNewTab(port: port, path: path)
             case .failure(let f):
                 if printOnly { print("MacRec couldn't open \(path): \(f.reason)"); fflush(stdout) } else { showFailure(f.reason) }
             }
         }
     }
 
+    private static func openNewTab(port: Int, path: String) {
+        guard let u = signInURL(port: port, path: path) else { return }
+        if printOnly { print("MacRec would open: \(u.absoluteString)"); fflush(stdout) } else { NSWorkspace.shared.open(u) }
+    }
+
     /// Development (`--print-web-url`): print the links the app would open, and the reason it couldn't, instead of
     /// opening the browser or an alert. Headless runs and smoke tests use this.
     static let printOnly = CommandLine.arguments.contains("--print-web-url")
-
-    struct NavigateDTO: Encodable, Sendable { let path: String }
 
     private static var alertShown = false
 

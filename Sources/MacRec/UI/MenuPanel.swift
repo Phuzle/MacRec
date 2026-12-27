@@ -361,7 +361,7 @@ struct MenuPanelView: View {
 
     private var inputs: some View {
         let s = store.s
-        let micOff = ctl.micTrackMissing || (ctl.isActive ? ctl.micMuted : !s.recordMic)
+        let micOff = ctl.micIsOff
         let camOn = ctl.isActive ? ctl.cameraShown : s.cameraBubble
         return VStack(spacing: 0) {
             inputRow(micOff ? "mic.slash" : "mic", "Microphone", micOff ? "Off" : InputDevices.micName(s)) {

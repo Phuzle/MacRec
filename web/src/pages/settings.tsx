@@ -87,7 +87,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
       <nav
         ref={nav}
         aria-label="Settings sections"
-        className="well flex max-w-full gap-0.5 self-center overflow-x-auto rounded-xl p-0.5"
+        className="flex max-w-full gap-0.5 self-center overflow-x-auto rounded-xl p-0.5 well"
       >
         {settingsSections.map((s) => (
           <Link

@@ -273,7 +273,7 @@ enum PopupMenu {
         if ctl.micTrackMissing {
             return [Item(title: "The mic was off when this recording started", enabled: false)]
         }
-        let off = ctl.isActive ? ctl.micMuted : !s.recordMic
+        let off = ctl.micIsOff
         let devices = InputDevices.microphones()
         let chosen = s.micDeviceId.flatMap { id in devices.first { $0.uniqueID == id } }
         var items = [Item(title: "System default", checked: !off && chosen == nil, action: { ctl.chooseMic(nil) })]
@@ -282,7 +282,7 @@ enum PopupMenu {
             items.append(Item(title: d.localizedName, checked: !off && chosen?.uniqueID == d.uniqueID, action: { ctl.chooseMic(d.uniqueID) }))
         }
         items.append(Item(title: "", separator: true))
-        items.append(Item(title: ctl.isActive ? "Off (silence until switched back)" : "Off", checked: off, action: { ctl.micOff() }))
+        items.append(Item(title: ctl.engineLive ? "Off (silence until switched back)" : "Off", checked: off, action: { ctl.micOff() }))
         return items
     }
 
@@ -325,17 +325,17 @@ struct HUDView: View {
         .glassPanel(radius: 20)
         .environment(\.colorScheme, .dark)
         .onReceive(ctl.$micLevel.throttle(for: .milliseconds(70), scheduler: RunLoop.main, latest: true)) { v in
-            levels.removeFirst(); levels.append(ctl.state == .recording && !ctl.micMuted ? v : 0)
+            levels.removeFirst(); levels.append(ctl.state == .recording && !ctl.micIsOff ? v : 0)
         }
     }
 
     private var metaLine: String {
         let s = store.s
         var parts: [String] = []
-        parts.append(ctl.micTrackMissing || (ctl.isActive ? ctl.micMuted : !s.recordMic) ? "Mic off" : InputDevices.micName(s))
+        parts.append(ctl.micIsOff ? "Mic off" : InputDevices.micName(s))
         if s.recordSystemAudio { parts.append("System audio") }
         parts.append(ctl.cameraShown ? InputDevices.cameraName(s) : "No camera")
-        if let w = ctl.micWarning, ctl.state == .recording, !ctl.micMuted { parts.append(w) }
+        if let w = ctl.micWarning, ctl.state == .recording, !ctl.micIsOff { parts.append(w) }
         return parts.joined(separator: "  ·  ")
     }
 
@@ -382,7 +382,7 @@ struct HUDView: View {
 
     @ViewBuilder private var deviceButtons: some View {
         let s = store.s
-        let micOff = ctl.micTrackMissing || (ctl.isActive ? ctl.micMuted : !s.recordMic)
+        let micOff = ctl.micIsOff
         menuButton(micOff ? "mic.slash" : "mic", "Microphone: \(micOff ? "off" : InputDevices.micName(s))", dim: micOff) {
             PopupMenu.show(PopupMenu.microphone(ctl), title: "Microphone")
         }
@@ -449,17 +449,17 @@ final class CameraBubble {
                                          mediaType: .video, position: .unspecified).devices
     }
 
+    /// Bumped by every show and hide: a show that was waiting on camera access gives up if anything came after it
+    /// (camera off, Stop, another camera picked), so no bubble or camera is left on.
+    private var generation = 0
+
     /// Shows the bubble with `deviceID` (nil or unplugged: the default camera); if it's already up, switches camera
     /// in place, keeping where it was left.
     func show(deviceID: String? = nil) async {
-        if let p = panel {
-            let origin = p.frame.origin
-            hide()
-            await show(deviceID: deviceID)
-            panel?.setFrameOrigin(origin)
-            return
-        }
-        guard await AVCaptureDevice.requestAccess(for: .video),
+        let keep = panel?.frame.origin
+        hide()
+        let gen = generation
+        guard await AVCaptureDevice.requestAccess(for: .video), gen == generation,
               let dev = deviceID.flatMap({ AVCaptureDevice(uniqueID: $0) }) ?? AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: dev) else { return }
         let s = AVCaptureSession(); s.sessionPreset = .high
@@ -481,13 +481,15 @@ final class CameraBubble {
         layer.connection?.isVideoMirrored = true
         v.layer?.addSublayer(layer)
         p.contentView = v
-        if let sc = NSScreen.main { p.setFrameOrigin(NSPoint(x: sc.visibleFrame.minX + 40, y: sc.visibleFrame.minY + 40)) }
+        if let keep { p.setFrameOrigin(keep) }
+        else if let sc = NSScreen.main { p.setFrameOrigin(NSPoint(x: sc.visibleFrame.minX + 40, y: sc.visibleFrame.minY + 40)) }
         p.orderFrontRegardless()
         panel = p
         DispatchQueue.global().async { s.startRunning() }
     }
 
     func hide() {
+        generation += 1
         if let s = session { DispatchQueue.global().async { s.stopRunning() } }
         session = nil; panel?.orderOut(nil); panel = nil
     }

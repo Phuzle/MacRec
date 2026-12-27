@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import Testing
 import Hummingbird
 import HummingbirdTesting
@@ -154,22 +155,45 @@ import HTTPTypes
         #expect(!gotA.contains { $0.hasPrefix("event: mic\n") }, "others don't")
     }
 
+    /// Reads the first message of a page's stream and confirms it if it's a `navigate` (as the web UI does).
+    private static func answer(_ hub: EventHub, _ stream: AsyncStream<String>) async -> String? {
+        for await m in stream {
+            guard m.hasPrefix("event: navigate\n"), let r = m.range(of: "\"nonce\":\"") else { return nil }
+            let nonce = String(m[r.upperBound...].prefix { $0 != "\"" })
+            hub.ack(nonce)
+            return nonce
+        }
+        return nil
+    }
+
     @Test func navigateGoesToTheNewestPageOnly() async throws {
         let hub = EventHub()
         #expect(!hub.hasPage)
-        #expect(!hub.sendToNewestPage("navigate", P(a: 1, b: nil)), "no page: the app opens a new tab")
+        #expect(await hub.navigateNewestPage(path: "/", timeout: 0.05) == nil, "no page: the app opens a new tab")
         let (_, mic) = hub.subscribe(micPreview: true)
         #expect(!hub.hasPage, "a mic-preview stream isn't a page")
-        let (_, old) = hub.subscribe()
+        let (_, noID) = hub.subscribe()
+        #expect(await hub.navigateNewestPage(path: "/", timeout: 0.05) == nil, "a stream without a page id is never a target")
+        let (_, old) = hub.subscribe(page: "old")
         try await Task.sleep(for: .milliseconds(5))
-        let (_, new) = hub.subscribe()
-        #expect(hub.sendToNewestPage("navigate", P(a: 2, b: nil)))
+        let (_, new) = hub.subscribe(page: "new")
+        async let answered = Self.answer(hub, new)
+        let nonce = await hub.navigateNewestPage(path: "/settings")
+        let seen = await answered
+        #expect(nonce != nil && nonce == seen)
+        #expect(EventHub.pageID(nonce.map { Substring($0) }) != nil, "the nonce is safe to put in a URL and a script")
+        #expect(!hub.ack(nonce!), "a nonce is good once")
         hub.finishAll()
-        var gotOld: [String] = []; for await m in old { gotOld.append(m) }
-        var gotNew: [String] = []; for await m in new { gotNew.append(m) }
-        var gotMic: [String] = []; for await m in mic { gotMic.append(m) }
-        #expect(gotNew.count == 1 && gotNew[0].hasPrefix("event: navigate\n"))
-        #expect(gotOld.isEmpty && gotMic.isEmpty)
+        withExtendedLifetime((mic, noID, old)) {}
+    }
+
+    @Test func aPageThatDoesNotAnswerIsDropped() async throws {
+        let hub = EventHub()
+        let (_, closed) = hub.subscribe(page: "closed-tab")
+        #expect(hub.clientCount == 1)
+        #expect(await hub.navigateNewestPage(path: "/", timeout: 0.05) == nil, "no answer: the app opens a new tab")
+        #expect(hub.clientCount == 0, "and the dead stream is dropped, so the next Open MacRec doesn't wait on it")
+        withExtendedLifetime(closed) {}
     }
 
     @Test func busyPagesAreSkipped() async throws {
@@ -178,22 +202,26 @@ import HTTPTypes
         try await Task.sleep(for: .milliseconds(5))
         let (_, new) = hub.subscribe(page: "new")
         hub.setBusy(page: "new", true)
-        #expect(hub.sendToNewestPage("navigate", P(a: 1, b: nil)), "the older idle tab gets it")
+        async let answered = Self.answer(hub, old)
+        #expect(await hub.navigateNewestPage(path: "/") != nil, "the older idle tab gets it")
+        _ = await answered
         hub.setBusy(page: "old", true)
-        #expect(!hub.sendToNewestPage("navigate", P(a: 2, b: nil)), "all busy: the app opens a new tab")
+        #expect(await hub.navigateNewestPage(path: "/", timeout: 0.05) == nil, "all busy: the app opens a new tab")
+        #expect(hub.clientCount == 2, "busy pages aren't dropped")
         hub.finishAll()
-        var gotOld: [String] = []; for await m in old { gotOld.append(m) }
-        var gotNew: [String] = []; for await m in new { gotNew.append(m) }
-        #expect(gotOld.count == 1 && gotNew.isEmpty)
+        withExtendedLifetime(new) {}
         #expect(EventHub.pageID("6F9619FF-8B86-D011-B42D-00C04FC964FF") != nil)
         #expect(EventHub.pageID("a b") == nil && EventHub.pageID("") == nil && EventHub.pageID(nil) == nil)
     }
 
     @Test func browserTabScripts() {
-        #expect(BrowserTab.script(bundleID: "com.apple.Safari", origin: "http://127.0.0.1:7341")?.contains("set current tab of w to t") == true)
-        #expect(BrowserTab.script(bundleID: "com.google.Chrome", origin: "http://127.0.0.1:7341")?.contains("active tab index") == true)
-        #expect(BrowserTab.script(bundleID: "org.mozilla.firefox", origin: "x") == nil, "no tab scripting: just bring the app forward")
-        #expect(BrowserTab.script(bundleID: "com.apple.Safari", origin: "a\"b")?.contains("a\"b") == false, "quotes can't break the script")
+        let safari = BrowserTab.script(bundleID: "com.apple.Safari", marker: "#macrec-1234")
+        #expect(safari?.contains("set current tab of w to t") == true)
+        #expect(safari?.contains("contains \"#macrec-1234\"") == true, "the tab is found by the marker, not the host")
+        #expect(safari?.contains("with timeout of 3 seconds") == true)
+        #expect(BrowserTab.script(bundleID: "com.google.Chrome", marker: "#macrec-1")?.contains("active tab index") == true)
+        #expect(BrowserTab.script(bundleID: "org.mozilla.firefox", marker: "x") == nil, "no tab scripting: just bring the app forward")
+        #expect(BrowserTab.script(bundleID: "com.apple.Safari", marker: "a\"b")?.contains("a\"b") == false, "quotes can't break the script")
     }
 
     @Test func eventStreamResponse() async throws {
@@ -289,5 +317,46 @@ import HTTPTypes
         // Clearing every secret removes the item.
         try SecretsVault.save(Secrets(), service: service)
         #expect(try SecretsVault.read(service: service) == nil)
+    }
+}
+
+@Suite struct MuteTests {
+    /// 480 frames of mono Float32 at 48 kHz, every sample 0.5.
+    static func loudBuffer() throws -> CMSampleBuffer {
+        var asbd = AudioStreamBasicDescription(mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM,
+                                               mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+                                               mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+                                               mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
+        var fmt: CMAudioFormatDescription?
+        CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0,
+                                       magicCookie: nil, extensions: nil, formatDescriptionOut: &fmt)
+        let frames = 480, n = frames * 4
+        var block: CMBlockBuffer?
+        CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: n, blockAllocator: nil,
+                                           customBlockSource: nil, offsetToData: 0, dataLength: n,
+                                           flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
+        var samples = [Float](repeating: 0.5, count: frames)
+        CMBlockBufferReplaceDataBytes(with: &samples, blockBuffer: block!, offsetIntoDestination: 0, dataLength: n)
+        var sb: CMSampleBuffer?
+        CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block!, formatDescription: fmt!,
+                                                             sampleCount: frames, presentationTimeStamp: CMTime(value: 7, timescale: 1),
+                                                             packetDescriptions: nil, sampleBufferOut: &sb)
+        return try #require(sb)
+    }
+
+    static func floats(_ sb: CMSampleBuffer) -> [Float] {
+        let b = CMSampleBufferGetDataBuffer(sb)!
+        var out = [Float](repeating: 1, count: CMBlockBufferGetDataLength(b) / 4)
+        CMBlockBufferCopyDataBytes(b, atOffset: 0, dataLength: out.count * 4, destination: &out)
+        return out
+    }
+
+    @Test func mutedAudioIsSilentWithTheSameTiming() throws {
+        let loud = try Self.loudBuffer()
+        let quiet = try #require(RecordingEngine.silenced(loud))
+        #expect(Self.floats(quiet).allSatisfy { $0 == 0 })
+        #expect(quiet.numSamples == loud.numSamples)
+        #expect(quiet.presentationTimeStamp == loud.presentationTimeStamp)
+        #expect(Self.floats(loud).allSatisfy { $0 == 0.5 }, "the captured buffer itself is left alone")
     }
 }

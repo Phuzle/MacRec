@@ -140,19 +140,18 @@ function RecordingView({
   const src = r.media[source] ?? r.media.final ?? r.media.raw ?? r.media.stream
   const [videoDuration, setVideoDuration] = React.useState<number>()
   const [time, setTime] = React.useState(0)
-  const length = videoDuration ?? r.duration
+  // The trim is on the raw capture's timeline, the length the server checks
+  // it against; the export playing at first is already trimmed (shorter).
+  const length = r.duration > 0 ? r.duration : (videoDuration ?? 0)
   const saved: Trim = r.trim
     ? {
         start: Math.min(r.trim.start, length),
         end: Math.min(r.trim.end, length),
       }
     : { start: 0, end: length }
-  // Until a handle moves, the trim is the saved one (fitted to the video's
-  // real length once that is known).
+  // Until a handle moves, the trim is the saved one.
   const [draft, setDraft] = React.useState<Trim | null>(null)
   const trimTouched = draft !== null
-  // An unsaved trim: "Open MacRec" opens a new tab instead of replacing this one.
-  useBusy(trimTouched)
   const trim = draft ?? saved
   const [profile, setProfile] = React.useState<ExportProfile>(defaultProfile)
   const [logOpen, setLogOpen] = React.useState(false)
@@ -163,6 +162,8 @@ function RecordingView({
     trimTouched &&
     (Math.abs(trim.start - saved.start) > 0.05 ||
       Math.abs(trim.end - saved.end) > 0.05)
+  // An unsaved trim: "Open MacRec" opens a new tab instead of replacing this one.
+  useBusy(trimDirty)
 
   const seek = (t: number) => {
     const v = video.current

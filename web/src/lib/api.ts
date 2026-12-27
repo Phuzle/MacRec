@@ -184,7 +184,7 @@ export interface EventMap {
   permissions: Permissions
   settings: Settings
   driveConnect: { ok: boolean; message: string }
-  navigate: { path: string }
+  navigate: { path: string; nonce: string }
 }
 export type EventName = keyof EventMap
 export const eventNames: EventName[] = [
@@ -327,6 +327,9 @@ export const api = {
   setPageBusy: (busy: boolean) =>
     request<void>("PUT", `/api/pages/${pageId}`, { busy }),
   openInNewTab: (path: string) => request<void>("POST", "/api/open", { path }),
+  // Confirms a "navigate", so the app knows this tab is alive.
+  navigated: (nonce: string) =>
+    request<void>("POST", "/api/navigated", { nonce }),
   driveDisconnect: () => request<Settings>("POST", "/api/drive/disconnect"),
   test: (dest: Destination) =>
     request<{ ok: boolean; message: string }>("POST", `/api/test/${dest}`),

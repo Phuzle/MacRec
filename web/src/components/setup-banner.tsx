@@ -30,7 +30,7 @@ export function SetupBanner({ gaps }: { gaps: string[] }) {
   return (
     <div
       role="status"
-      className="glass flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl py-2.5 pr-2.5 pl-4"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl py-2.5 pr-2.5 pl-4 glass"
     >
       <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/15 text-primary-text">
         <SparklesIcon className="size-4" />

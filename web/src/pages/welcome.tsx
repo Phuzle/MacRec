@@ -11,6 +11,7 @@ import {
 import { ShortcutInput } from "@/components/shortcut-input"
 import { Button } from "@/components/ui/button"
 import { api, type PermissionKind } from "@/lib/api"
+import { useBusy } from "@/lib/busy"
 import { run } from "@/lib/actions"
 import { Link, navigate } from "@/lib/router"
 import { useFetch } from "@/lib/use-fetch"
@@ -35,23 +36,35 @@ export function WelcomePage() {
   const ffmpeg = about.data ? !!about.data.ffmpeg : undefined
 
   // The test recording: started here, stopped after a few seconds; the new
-  // item in the library is the result.
-  const [test, setTest] = React.useState<{ before: Set<string> } | null>(null)
+  // item in the library is the result. `running` is cleared as soon as that
+  // recording ends, so later recordings (shortcut, menu bar) are left alone.
+  const [test, setTest] = React.useState<{
+    before: Set<string>
+    running: boolean
+  } | null>(null)
   const phase = recorder?.phase ?? "idle"
+  const sawRecording = React.useRef(false)
   React.useEffect(() => {
-    if (
-      test &&
-      phase === "recording" &&
-      (recorder?.elapsed ?? 0) >= testSeconds
-    )
+    if (!test?.running) return
+    // Started (counting down or recording); back to idle ends it, also when
+    // the countdown was cancelled.
+    if (phase === "countdown" || phase === "recording" || phase === "paused")
+      sawRecording.current = true
+    if (phase === "recording" && (recorder?.elapsed ?? 0) >= testSeconds)
       void api.stop().catch(() => {})
-  }, [test, phase, recorder?.elapsed])
+    if (sawRecording.current && (phase === "finishing" || phase === "idle"))
+      setTest((t) => (t ? { ...t, running: false } : t))
+  }, [test?.running, phase, recorder?.elapsed])
+  // While the test runs, "Open MacRec" opens a new tab instead of taking this
+  // one away (which would leave the test recording running).
+  useBusy(!!test?.running)
   const startTest = async () => {
     const before = new Set((items ?? []).map((r) => r.id))
+    sawRecording.current = false
     const v = await run(() => api.start({ mode: "display" }), {
       error: "Could not start the test recording",
     })
-    if (v) setTest({ before })
+    if (v) setTest({ before, running: true })
   }
 
   const finish = async () => {
@@ -60,7 +73,7 @@ export function WelcomePage() {
   }
 
   const testRec = test ? items?.find((r) => !test.before.has(r.id)) : undefined
-  const testing = !!test && !testRec && phase !== "idle"
+  const testing = !!test && !testRec && (test.running || phase !== "idle")
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-8">

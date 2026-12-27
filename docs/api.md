@@ -31,12 +31,15 @@ as the code that needs the change. `GET /api/about` returns `apiVersion: 1`.
 2. `GET /auth` checks the token, sets `macrec_session=<random 32 bytes>; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`,
    then `302` to `next` (only same-origin paths starting with `/`). A session lasts 30 days after it
    was last used, across browser and app restarts: the server keeps only SHA-256 hashes of session
-   values, in `web-sessions.json` (mode 0600) in the support folder. After the app restarts, the
+   values, in `web-sessions.json` (mode 0600) in the support folder. When a use moves the expiry
+   (at most once a day), that response sets the cookie again with a fresh `Max-Age`, so the browser
+   keeps it as long as the server does. After the app restarts, the
    web UI's event stream reconnects by itself with the same cookie.
 3. Every other route needs the cookie, or answers `401 unauthorized` (pages: a small HTML page
    saying "Open MacRec from the menu bar to sign in").
 4. `Host` must be `127.0.0.1:<port>`, `localhost:<port>` or `macrec.localhost:<port>`, otherwise
    `403 forbidden_host`. `POST`/`PUT`/`PATCH`/`DELETE` need an `Origin` matching the `Host`,
+   and so does any request that sends an `Origin` (another local page's `fetch` or `EventSource`),
    otherwise `403 forbidden_origin`. No CORS headers.
 5. Development only (DEBUG builds, never release builds): `MACREC_DEV_ORIGIN=http://localhost:5173`
    also allows that origin, so the Vite dev server can proxy to a running app. Its host
@@ -195,8 +198,9 @@ interface About {
 | `PATCH /api/settings` | any subset of `Settings` | `Settings`; unknown keys or bad values → `400 bad_request` naming the key. All or nothing. Checked: `fps` 30 or 60, `countdown` 0–10, `zoomLevel` 1.2–3, `s3PresignHours` 1–168, enums by slug, paths absolute (`rnnoiseModelPath` may be `""`), the two shortcuts different. `secrets` is ignored. `recordingsFolder` is created if missing (400 if it can't be); a refused `launchAtLogin` is `500 internal` with a `fix`. |
 | `PUT /api/secrets/s3` | `{ secret: string }` (`""` clears it) | `{ s3Secret: boolean }` |
 | `PUT /api/secrets/drive` | `{ clientSecret: string }` | `{ driveClientSecret: boolean }` |
-| `PUT /api/pages/:id` | `{ busy: boolean }` | `204`. The page (id from `GET /api/events?page=<id>`, letters, digits and `-`, up to 64) is in the middle of something (a dialog, an unsaved trim, a title being typed) or not. "Open MacRec" skips busy pages. |
+| `PUT /api/pages/:id` | `{ busy: boolean }` | `204`. The page (id from `GET /api/events?page=<id>`, letters, digits and `-`, up to 64) is in the middle of something (a dialog, an unsaved trim, a title being typed, Welcome's test recording) or not. "Open MacRec" skips busy pages. |
 | `POST /api/open` | `{ path: string }` | `204`; opens `path` in a new, signed-in tab. A busy page that still got `navigate` sends it here. |
+| `POST /api/navigated` | `{ nonce: string }` | `204`; the page confirms a `navigate` (whether it showed the page or sent it to `POST /api/open`). `404` for an unknown or expired nonce. |
 | `POST /api/drive/connect` | | `{ started: true }`; opens Google sign-in in the browser; `settings` and `driveConnect` events when done. `409 not_configured` without a client ID, `409 busy` while a sign-in is already open. |
 | `POST /api/drive/disconnect` | | `Settings` |
 | `POST /api/test/{s3,drive}` | | `{ ok: boolean, message: string }` |
@@ -232,7 +236,7 @@ Each message is `event: <name>` and `data: <json>`. On connect the server first 
 | `permissions` | `Permissions` | a permission changed (checked every 2 s while a client is connected) |
 | `settings` | `Settings` | settings changed (from anywhere, including the menu bar) |
 | `driveConnect` | `{ ok: boolean, message: string }` | Google sign-in (`POST /api/drive/connect`) finished or failed |
-| `navigate` | `{ path: string }` | "Open MacRec", "Settings…" or a Recent item was chosen while a page is open. Sent only to the idle page that connected last (pages connect with `?page=<id>` and report `PUT /api/pages/:id`); it shows `path` and asks for focus. With no idle page the app opens a new tab, so a dialog or an unsaved trim is never replaced. The app then brings that tab forward (AppleScript in Safari and Chromium browsers, after macOS asks once), so the menu never opens a second tab. |
+| `navigate` | `{ path: string, nonce: string }` | "Open MacRec", "Settings…" or a Recent item was chosen while a page is open. Sent only to the idle page that connected last with a page id (pages connect with `?page=<id>` and report `PUT /api/pages/:id`). The page must answer with `POST /api/navigated` within 1.5 s; if it doesn't (a closed tab the server hasn't noticed yet), its stream is dropped and the app opens a new tab. An idle page shows `path` and puts `#macrec-<nonce>` in its address for 4 s, which the app uses to bring that same tab forward (AppleScript in Safari and Chromium browsers, after macOS asks once; off the main thread, 3 s timeout). A busy page sends `path` to `POST /api/open` instead, so a dialog or an unsaved trim is never replaced. |
 
 Also a comment line (`: ping`) every 15 s to keep the connection open.
 

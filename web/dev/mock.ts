@@ -901,7 +901,7 @@ async function route(req: Request): Promise<Response> {
   // Tabs say whether they're busy; the mock has no menu bar, so it only accepts.
   if (/^\/api\/pages\/[\w-]{1,64}$/.test(path) && method === "PUT")
     return new Response(null, { status: 204 })
-  if (path === "/api/open" && method === "POST")
+  if ((path === "/api/open" || path === "/api/navigated") && method === "POST")
     return new Response(null, { status: 204 })
   if (path === "/api/drive/connect" && method === "POST") {
     if (driveSignIn)

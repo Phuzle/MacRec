@@ -19,6 +19,8 @@ export interface LiveState {
   items: Recording[] | null
   settings: Settings | null
   mic: number
+  // How many times the event stream has said hello (each connect).
+  hellos: number
 }
 
 export type LiveAction =
@@ -38,6 +40,7 @@ export const initialLive: LiveState = {
   items: null,
   settings: null,
   mic: 0,
+  hellos: 0,
 }
 
 // newestFirst sorts by createdAt, newest first (the order GET /api/library uses).
@@ -72,6 +75,7 @@ export function liveReducer(s: LiveState, a: LiveAction): LiveState {
           return {
             ...s,
             connection: "open",
+            hellos: s.hellos + 1,
             recorder: a.data.state,
             permissions: a.data.permissions,
             mic: a.data.state.mic.level,

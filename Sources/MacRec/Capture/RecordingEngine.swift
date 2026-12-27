@@ -254,9 +254,12 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         case .audio:
             appendAudio(sb, to: sysIn)
         case .microphone:
+            var sb = sb
             if micMuted {
-                Self.silence(sb)
+                // A muted mic writes silence of the same length; if that can't be made, nothing (never the sound).
                 onMicLevel?(0)
+                guard let quiet = Self.silenced(sb) else { return }
+                sb = quiet
             } else if let onMicLevel, let pk = Self.peak(sb) { onMicLevel(pk) }
             appendAudio(sb, to: micIn)
             if cleanIn != nil, let cleaned = cleaner.process(sb) { appendAudio(cleaned, to: cleanIn) }
@@ -264,11 +267,24 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         }
     }
 
-    /// Writes zeros over an audio buffer's samples (a muted mic keeps its place in time).
-    static func silence(_ sb: CMSampleBuffer) {
-        guard let block = CMSampleBufferGetDataBuffer(sb) else { return }
-        let n = CMBlockBufferGetDataLength(block)
-        if n > 0 { CMBlockBufferFillDataBytes(with: 0, blockBuffer: block, offsetIntoDestination: 0, dataLength: n) }
+    /// A copy of an audio buffer with the same format, length and timing, all zeros. ScreenCaptureKit's own buffers
+    /// may be shared or read-only, so they're never written to.
+    static func silenced(_ sb: CMSampleBuffer) -> CMSampleBuffer? {
+        guard let format = sb.formatDescription, let src = CMSampleBufferGetDataBuffer(sb) else { return nil }
+        let n = CMBlockBufferGetDataLength(src)
+        guard n > 0 else { return nil }
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: n,
+                                                 blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+                                                 dataLength: n, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block) == noErr,
+              let block,
+              CMBlockBufferFillDataBytes(with: 0, blockBuffer: block, offsetIntoDestination: 0, dataLength: n) == noErr else { return nil }
+        var out: CMSampleBuffer?
+        guard CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: kCFAllocatorDefault, dataBuffer: block,
+                                                                   formatDescription: format, sampleCount: sb.numSamples,
+                                                                   presentationTimeStamp: sb.presentationTimeStamp,
+                                                                   packetDescriptions: nil, sampleBufferOut: &out) == noErr else { return nil }
+        return out
     }
 
     /// Called from the capture queue with the peak (0...1) of each mic buffer.

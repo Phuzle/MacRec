@@ -22,11 +22,20 @@ import { SettingsPage, sectionTitle } from "@/pages/settings"
 import { WelcomePage } from "@/pages/welcome"
 
 export function App() {
+  const { hellos } = useLive()
   const [signedOut, setSignedOut] = React.useState(false)
+  // The hello count when the sign-in page came up: the stream keeps retrying,
+  // and a new hello means this browser is signed in again (from another tab).
+  const [signedOutAt, setSignedOutAt] = React.useState<number | null>(null)
   React.useEffect(() => {
     setSignedOutHandler(() => setSignedOut(true))
     return () => setSignedOutHandler(undefined)
   }, [])
+  if (signedOut && signedOutAt === null) setSignedOutAt(hellos)
+  if (signedOut && signedOutAt !== null && hellos > signedOutAt) {
+    setSignedOut(false)
+    setSignedOutAt(null)
+  }
   if (signedOut) return <SignedOut />
   return <Shell />
 }
@@ -34,8 +43,7 @@ export function App() {
 function Shell() {
   const path = usePath()
   const route = routeFor(path)
-  const { recorder, mic, settings, items, connection, permissions } =
-    useLive()
+  const { recorder, mic, settings, items, connection, permissions } = useLive()
   const gaps = setupGaps(settings, permissions)
 
   const recordingTitle =

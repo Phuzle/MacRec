@@ -224,6 +224,23 @@ final class Clock: @unchecked Sendable {
             let get = try await client.execute(uri: "/api/ping", method: .get, headers: [.cookie: c])
             #expect(get.status == .ok, "reads need no Origin")
             #expect(get.headers[.accessControlAllowOrigin] == nil, "no CORS headers")
+            let otherPage = try await client.execute(uri: "/api/events", method: .get, headers: [.cookie: c, .origin: "http://127.0.0.1:5500"])
+            #expect(Self.errorCode(otherPage) == "forbidden_origin", "another local page can't hold an event stream")
+        }
+    }
+
+    @Test func theCookieIsRenewedWhenTheSessionIs() async throws {
+        let clock = Clock()
+        let access = AccessControl(port: 7341, extraHosts: ["localhost"], now: { clock.now })
+        let c = Self.cookie(access)
+        #expect(access.checkSession(String(c.split(separator: "=")[1])) == .valid, "used again the same day: nothing to renew")
+        try await Self.app(access: access).test(.router) { client in
+            let same = try await client.execute(uri: "/api/ping", method: .get, headers: [.cookie: c])
+            #expect(same.headers[values: .setCookie].isEmpty)
+            clock.advance(3 * 86400)
+            let later = try await client.execute(uri: "/api/ping", method: .get, headers: [.cookie: c])
+            let set = later.headers[values: .setCookie].joined()
+            #expect(set.contains(c) && set.contains("Max-Age=2592000"), "a fresh Max-Age, so the browser keeps it as long as the server does")
         }
     }
 

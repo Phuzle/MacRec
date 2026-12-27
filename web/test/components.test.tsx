@@ -427,10 +427,17 @@ describe("LiveProvider", () => {
       </LiveProvider>
     )
     await waitFor(() =>
-      expect(calls.some((c) => /^PUT \/api\/pages\/[\w-]+ \{"busy":false\}$/.test(c))).toBe(true)
+      expect(
+        calls.some((c) => /^PUT \/api\/pages\/[\w-]+ \{"busy":false\}$/.test(c))
+      ).toBe(true)
     )
-    emit("navigate", { path: "/settings" })
+    emit("navigate", { path: "/settings", nonce: "n1" })
     expect(window.location.pathname).toBe("/settings")
+    // Marked for a moment, so the app finds this tab; and answered.
+    expect(window.location.hash).toBe("#macrec-n1")
+    await waitFor(() =>
+      expect(calls).toContain('POST /api/navigated {"nonce":"n1"}')
+    )
     // A dialog opens: the app hears the tab is busy.
     const dialog = document.createElement("div")
     dialog.setAttribute("role", "dialog")
@@ -439,11 +446,11 @@ describe("LiveProvider", () => {
       expect(calls.some((c) => c.endsWith('{"busy":true}'))).toBe(true)
     )
     // A navigate that raced the report: open it in a new tab instead.
-    emit("navigate", { path: "/" })
+    emit("navigate", { path: "/", nonce: "n2" })
     expect(window.location.pathname).toBe("/settings")
-    await waitFor(() =>
-      expect(calls).toContain('POST /api/open {"path":"/"}')
-    )
+    await waitFor(() => expect(calls).toContain('POST /api/open {"path":"/"}'))
+    // Still answered: the app takes silence for a closed tab.
+    expect(calls).toContain('POST /api/navigated {"nonce":"n2"}')
     dialog.remove()
   })
 })

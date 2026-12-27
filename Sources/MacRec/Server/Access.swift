@@ -73,15 +73,27 @@ final class AccessControl: @unchecked Sendable {
         }
     }
 
-    func isSession(_ s: String?) -> Bool {
-        guard let s, !s.isEmpty else { return false }
+    enum SessionCheck: Equatable { case none, valid, refreshed }
+
+    func isSession(_ s: String?) -> Bool { checkSession(s) != .none }
+
+    /// Each use moves the session's expiry along, at most once a day; `.refreshed` says it moved, so the cookie's
+    /// Max-Age should be sent again (else the browser drops it 30 days after signing in, however often it's used).
+    func checkSession(_ s: String?) -> SessionCheck {
+        guard let s, !s.isEmpty else { return .none }
         return lock.withLock {
             let h = Self.hash(s), n = now()
-            guard let exp = sessions[h], exp > n else { return false }
+            guard let exp = sessions[h], exp > n else { return .none }
             let fresh = n.addingTimeInterval(Self.sessionLifetime)
-            if fresh.timeIntervalSince(exp) > Self.refreshStep { sessions[h] = fresh; save() }
-            return true
+            guard fresh.timeIntervalSince(exp) > Self.refreshStep else { return .valid }
+            sessions[h] = fresh; save()
+            return .refreshed
         }
+    }
+
+    /// The session cookie, lasting as long as the server keeps the session.
+    static func cookie(_ session: String) -> String {
+        "\(cookieName)=\(session); HttpOnly; SameSite=Strict; Path=/; Max-Age=\(Int(sessionLifetime))"
     }
 
     /// Only hashes are written, so the file alone can't sign anyone in. Call with the lock held.
@@ -143,16 +155,23 @@ struct AccessMiddleware<Context: RequestContext>: RouterMiddleware {
             return APIError(.forbidden_host, "This address isn't allowed.", fix: "Open MacRec from the menu bar.").response(isAPI: true)
         }
         if path == "/auth" && request.method == .get { return authResponse(request) }
-        guard access.isSession(request.cookies[AccessControl.cookieName]?.value) else {
+        let session = request.cookies[AccessControl.cookieName]?.value
+        let check = access.checkSession(session)
+        guard check != .none, let session else {
             return isAPI
                 ? APIError(.unauthorized, "You're not signed in.", fix: "Open MacRec from the menu bar to sign in.").response(isAPI: true)
                 : Pages.html(Pages.signIn, status: .unauthorized)
         }
-        if AccessControl.isChange(request.method),
-           !access.originAllowed(request.headers[.origin], host: host) {
-            return APIError(.forbidden_origin, "This change came from another site, so it was refused.", fix: nil).response(isAPI: true)
+        // Changes need a matching Origin. Reads that carry one (another local page's fetch or EventSource; the
+        // cookie's SameSite ignores the port) must match too, so other pages can't read or hold an event stream.
+        let origin = request.headers[.origin]
+        if AccessControl.isChange(request.method) || origin != nil,
+           !access.originAllowed(origin, host: host) {
+            return APIError(.forbidden_origin, "This request came from another site, so it was refused.", fix: nil).response(isAPI: true)
         }
-        return try await next(request, context)
+        var response = try await next(request, context)
+        if check == .refreshed { response.headers[values: .setCookie].append(AccessControl.cookie(session)) }
+        return response
     }
 
     private func authResponse(_ request: Request) -> Response {
@@ -162,7 +181,7 @@ struct AccessMiddleware<Context: RequestContext>: RouterMiddleware {
         }
         var r = Response(status: .found, headers: [.location: AccessControl.safeNext(q["next"].map(String.init)), .cacheControl: "no-store"])
         // Max-Age matches the server's session lifetime, so quitting the browser or the app doesn't sign you out.
-        r.headers[values: .setCookie] = ["\(AccessControl.cookieName)=\(session); HttpOnly; SameSite=Strict; Path=/; Max-Age=\(Int(AccessControl.sessionLifetime))"]
+        r.headers[values: .setCookie] = [AccessControl.cookie(session)]
         return r
     }
 }

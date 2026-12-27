@@ -152,14 +152,17 @@ export function LiveProvider({
       // "Open MacRec" in the menu bar while this tab is open: show that page here,
       // unless the person is in the middle of something here.
       if (name === "navigate") {
-        const { path } = data as EventMap["navigate"]
+        const { path, nonce } = data as EventMap["navigate"]
         if (!path.startsWith("/") || path.startsWith("//")) return
         if (isBusy()) {
           void api.openInNewTab(path).catch(() => {})
-          return
+        } else {
+          navigate(path)
+          markTab(nonce)
+          window.focus()
         }
-        navigate(path)
-        window.focus()
+        // Either way, answer: the app takes silence for a closed tab.
+        void api.navigated(nonce).catch(() => {})
       }
       // Google sign-in finished (or failed) in another tab.
       if (name === "driveConnect") {
@@ -194,6 +197,18 @@ export function LiveProvider({
     [state]
   )
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>
+}
+
+// markTab puts "#macrec-<nonce>" in the address for a few seconds: the app
+// finds this tab by it to bring it forward.
+function markTab(nonce: string) {
+  if (!/^[a-z0-9-]{1,64}$/i.test(nonce)) return
+  const mark = `#macrec-${nonce}`
+  const plain = () => location.pathname + location.search
+  history.replaceState(history.state, "", plain() + mark)
+  setTimeout(() => {
+    if (location.hash === mark) history.replaceState(history.state, "", plain())
+  }, 4000)
 }
 
 export function useLive() {

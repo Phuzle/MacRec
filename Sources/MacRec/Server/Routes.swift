@@ -95,6 +95,15 @@ enum Routes {
         }
         struct PageState: Decodable { let busy: Bool }
         struct OpenPage: Decodable { let path: String }
+        struct Navigated: Decodable { let nonce: String }
+        // The page confirms a `navigate` (so the app knows the tab is alive, and can find it by the marker).
+        api.post("navigated") { req, ctx in
+            let body = try await req.json(Navigated.self, context: ctx)
+            guard EventHub.pageID(Substring(body.nonce)) != nil, hub.ack(body.nonce) else {
+                throw APIError(.not_found, "No such navigation (it may have timed out).", fix: nil)
+            }
+            return Response(status: .noContent)
+        }
         // The page says whether it's busy (a dialog, an unsaved trim): "Open MacRec" then leaves it alone.
         api.put("pages/:id") { req, ctx in
             guard let page = EventHub.pageID(Substring(try ctx.parameters.require("id"))) else {

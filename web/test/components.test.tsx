@@ -13,6 +13,8 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { setFetch, type Trim } from "@/lib/api"
 import { LiveProvider, useLive, type SourceFactory } from "@/lib/use-live"
 import { plainError } from "@/lib/library"
+import { isBusy } from "@/lib/busy"
+import { WelcomePage } from "@/pages/welcome"
 import { rec, recorder } from "./fixtures"
 
 function actions(): CardActions {
@@ -452,5 +454,67 @@ describe("LiveProvider", () => {
     // Still answered: the app takes silence for a closed tab.
     expect(calls).toContain('POST /api/navigated {"nonce":"n2"}')
     dialog.remove()
+  })
+})
+
+describe("WelcomePage test recording", () => {
+  it("ends the test, and frees the tab, when the recording never starts", async () => {
+    // The mic preview opens its own stream; jsdom has no EventSource.
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        readyState = 1
+        onopen = null
+        onerror = null
+        addEventListener() {}
+        close() {}
+      }
+    )
+    setFetch(async (url: string) => {
+      if (url === "/api/library")
+        return new Response(JSON.stringify({ items: [] }))
+      if (url === "/api/settings")
+        return new Response(
+          JSON.stringify({ onboarded: false, shortcutRecord: "cmd+shift+r" })
+        )
+      if (url === "/api/about")
+        return new Response(
+          JSON.stringify({ ffmpeg: "/opt/homebrew/bin/ffmpeg" })
+        )
+      if (url === "/api/record/start")
+        return new Response(JSON.stringify(recorder()))
+      return new Response("{}")
+    })
+    const { factory, emit } = fakeSource()
+    render(
+      <TooltipProvider>
+        <LiveProvider factory={factory}>
+          <WelcomePage />
+        </LiveProvider>
+      </TooltipProvider>
+    )
+    emit("hello", {
+      state: recorder(),
+      permissions: {
+        screen: "granted",
+        microphone: "granted",
+        camera: "unknown",
+      },
+    })
+    const start = await screen.findByRole("button", { name: /record a test/i })
+    await waitFor(() => expect(start).toBeEnabled())
+    await userEvent.click(start)
+    expect(
+      await screen.findByRole("button", { name: /^stop$/i })
+    ).toBeInTheDocument()
+    expect(isBusy()).toBe(true)
+    // The app answered "start", then gave up while still idle.
+    emit("state", recorder({ lastError: "Less than 2 GB free disk space" }))
+    expect(
+      await screen.findByRole("button", { name: /record a test/i })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^stop$/i })).toBeNull()
+    expect(isBusy()).toBe(false)
+    vi.unstubAllGlobals()
   })
 })

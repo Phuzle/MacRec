@@ -1,5 +1,6 @@
 import * as React from "react"
 import { CheckIcon, CircleIcon, RefreshCwIcon, SquareIcon } from "lucide-react"
+import { toast } from "sonner"
 
 import { BrandMark } from "@/components/brand-mark"
 import { MicMeter } from "@/components/mic-meter"
@@ -20,6 +21,8 @@ import { useSettings } from "@/lib/use-settings"
 import { cn } from "@/lib/utils"
 
 const testSeconds = 5
+// How long "start" may take to show a countdown or a recording.
+const startTimeoutMs = 10_000
 
 // WelcomePage is the first run (replaces the Mac's Onboarding): each step
 // updates by itself as permissions change (SSE), so there is no "check
@@ -41,9 +44,17 @@ export function WelcomePage() {
   const [test, setTest] = React.useState<{
     before: Set<string>
     running: boolean
+    // The recorder's error when the test was asked for: a different one
+    // while still idle means the recording never started.
+    errorBefore: string | null
   } | null>(null)
   const phase = recorder?.phase ?? "idle"
+  const lastError = recorder?.lastError ?? null
   const sawRecording = React.useRef(false)
+  const endTest = React.useCallback(
+    () => setTest((t) => (t ? { ...t, running: false } : t)),
+    []
+  )
   React.useEffect(() => {
     if (!test?.running) return
     // Started (counting down or recording); back to idle ends it, also when
@@ -53,18 +64,52 @@ export function WelcomePage() {
     if (phase === "recording" && (recorder?.elapsed ?? 0) >= testSeconds)
       void api.stop().catch(() => {})
     if (sawRecording.current && (phase === "finishing" || phase === "idle"))
-      setTest((t) => (t ? { ...t, running: false } : t))
-  }, [test?.running, phase, recorder?.elapsed])
+      endTest()
+    // The app answers "start" before the recording begins, and can give up
+    // while still idle (low disk space, no Screen Recording permission, no
+    // display): say why and end the test.
+    if (
+      !sawRecording.current &&
+      phase === "idle" &&
+      lastError &&
+      lastError !== test.errorBefore
+    ) {
+      toast.error("The test recording didn't start", { description: lastError })
+      endTest()
+    }
+  }, [
+    test?.running,
+    test?.errorBefore,
+    phase,
+    recorder?.elapsed,
+    lastError,
+    endTest,
+  ])
+  // If nothing happens at all, don't stay "Recording" for good.
+  React.useEffect(() => {
+    if (!test?.running) return
+    const t = setTimeout(() => {
+      if (!sawRecording.current) {
+        toast.error("The test recording didn't start", {
+          description:
+            "MacRec didn't begin recording. Check the menu bar for a problem, then try again.",
+        })
+        endTest()
+      }
+    }, startTimeoutMs)
+    return () => clearTimeout(t)
+  }, [test?.running, endTest])
   // While the test runs, "Open MacRec" opens a new tab instead of taking this
   // one away (which would leave the test recording running).
   useBusy(!!test?.running)
   const startTest = async () => {
     const before = new Set((items ?? []).map((r) => r.id))
     sawRecording.current = false
+    const errorBefore = recorder?.lastError ?? null
     const v = await run(() => api.start({ mode: "display" }), {
       error: "Could not start the test recording",
     })
-    if (v) setTest({ before, running: true })
+    if (v) setTest({ before, running: true, errorBefore })
   }
 
   const finish = async () => {
@@ -73,7 +118,8 @@ export function WelcomePage() {
   }
 
   const testRec = test ? items?.find((r) => !test.before.has(r.id)) : undefined
-  const testing = !!test && !testRec && (test.running || phase !== "idle")
+  // After the test ends, the app may still be finishing the file.
+  const testing = !!test && !testRec && (test.running || phase === "finishing")
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-8">

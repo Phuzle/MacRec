@@ -105,14 +105,16 @@ enum Backend {
     }
 
     static func setS3Secret(_ v: String) throws -> SecretFlags {
-        store.secrets.s3Secret = v.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let e = store.secretsError { throw APIError(.internal, e, fix: "Unlock the login keychain and try again.") }
-        return SecretFlags(store.secrets)
+        try saveSecrets { $0.s3Secret = v.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
     static func setDriveSecret(_ v: String) throws -> SecretFlags {
-        store.secrets.driveClientSecret = v.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let e = store.secretsError { throw APIError(.internal, e, fix: "Unlock the login keychain and try again.") }
+        try saveSecrets { $0.driveClientSecret = v.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    private static func saveSecrets(_ change: (inout Secrets) -> Void) throws -> SecretFlags {
+        do { try store.updateSecrets(change) }
+        catch { throw APIError(.internal, error.localizedDescription, fix: "Unlock the login keychain and try again.") }
         return SecretFlags(store.secrets)
     }
 

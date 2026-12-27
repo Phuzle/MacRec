@@ -324,11 +324,11 @@ final class Pipeline: ObservableObject {
         driveConnecting = true
         defer { driveConnecting = false }
         let rt = try await DriveClient.authorize(clientID: s.driveClientID, clientSecret: store.secrets.driveClientSecret)
-        store.secrets.driveRefreshToken = rt
+        try store.updateSecrets { $0.driveRefreshToken = rt }   // a refused Keychain write fails the sign-in
     }
 
     /// Forgets the Google sign-in. Files already uploaded stay in Drive.
-    func disconnectDrive() { store.secrets.driveRefreshToken = "" }
+    func disconnectDrive() { try? store.updateSecrets { $0.driveRefreshToken = "" } }
 
     func makeUploader(_ target: UploadTarget) throws -> Uploader {
         let s = store.s, sec = store.secrets

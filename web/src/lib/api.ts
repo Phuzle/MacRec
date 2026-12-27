@@ -183,6 +183,7 @@ export interface EventMap {
   removed: { id: string }
   permissions: Permissions
   settings: Settings
+  driveConnect: { ok: boolean; message: string }
 }
 export type EventName = keyof EventMap
 export const eventNames: EventName[] = [
@@ -194,6 +195,7 @@ export const eventNames: EventName[] = [
   "removed",
   "permissions",
   "settings",
+  "driveConnect",
 ]
 
 // ApiError is an answer that was not 2xx: the server's message in plain
@@ -268,12 +270,27 @@ export async function request<T>(
     if (res.status === 401) onSignedOut?.()
     throw new ApiError(
       res.status,
-      err?.code ?? "internal",
+      err?.code ?? codeFor(res.status),
       err?.message ?? `MacRec answered ${res.status}.`,
       err?.fix ?? null
     )
   }
   return data as T
+}
+
+// codeFor guesses the code of an error answer that has no JSON body, from
+// the HTTP status the contract gives each code.
+function codeFor(status: number): ErrorCode {
+  switch (status) {
+    case 400:
+      return "bad_request"
+    case 401:
+      return "unauthorized"
+    case 404:
+      return "not_found"
+    default:
+      return "internal"
+  }
 }
 
 const enc = encodeURIComponent

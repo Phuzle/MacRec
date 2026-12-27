@@ -1,4 +1,5 @@
 import * as React from "react"
+import { toast } from "sonner"
 
 import {
   api,
@@ -102,6 +103,18 @@ export function LiveProvider({
       dispatch({ type: "event", name, data } as LiveAction)
       // Every (re)connect: what changed while away is read again.
       if (name === "hello") reload()
+      // Google sign-in finished (or failed) in another tab.
+      if (name === "driveConnect") {
+        const { ok, message } = data as EventMap["driveConnect"]
+        if (ok)
+          toast.success("Signed in to Google Drive", { description: message })
+        else
+          toast.error("Google Drive sign-in failed", { description: message })
+        api.settings().then(
+          (s) => dispatch({ type: "settings-loaded", settings: s }),
+          () => {}
+        )
+      }
     },
     { onLost: () => dispatch({ type: "connection", value: "lost" }), factory }
   )

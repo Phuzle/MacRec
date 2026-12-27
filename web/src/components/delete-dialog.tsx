@@ -37,7 +37,7 @@ export function DeleteDialog({
   const [wasOpen, setWasOpen] = React.useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
-    if (open) setCloud(onlyCloud)
+    if (open) setCloud(false)
   }
   if (!recording) return null
   const where = dests.map(destinationName).join(" and ")
@@ -48,11 +48,11 @@ export function DeleteDialog({
           <AlertDialogTitle>Delete “{recording.title}”?</AlertDialogTitle>
           <AlertDialogDescription>
             {onlyCloud
-              ? `It is only in ${where}: deleting it there removes it for good, and its link stops working.`
+              ? `It is only in ${where}. Deleting it here takes it out of the library and leaves the copies there.`
               : "Its files on this Mac go to the Trash."}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {uploaded && !onlyCloud && (
+        {uploaded && (
           <label className="flex items-start gap-2.5 rounded-lg border p-3">
             <Checkbox
               checked={cloud}

@@ -124,9 +124,17 @@ function broadcast<K extends EventName>(name: K, data: EventMap[K]) {
   for (const c of clients.values()) c.send(name, data)
 }
 
+// Ids are lowercase UUIDs; routes accept either case.
 function find(id: string) {
-  return state.items.find((r) => r.id === id)
+  const want = id.toLowerCase()
+  return state.items.find((r) => r.id === want)
 }
+
+function isBusyStatus(r: Recording) {
+  return ["processing", "uploading", "downloading"].includes(r.status)
+}
+
+let driveSignIn: ReturnType<typeof setTimeout> | undefined
 
 function change(r: Recording, patch: Partial<Recording>) {
   Object.assign(r, patch)
@@ -351,7 +359,7 @@ function upload(r: Recording, destinations: Destination[] | undefined) {
     ].filter(Boolean) as Destination[])
   if (on.length === 0)
     throw new HttpError(
-      400,
+      409,
       "not_configured",
       "No upload destination is set up.",
       "Turn on S3 or Google Drive in Settings › Uploads."
@@ -489,7 +497,43 @@ const settingKinds: Record<
   return out
 })()
 
+// canonicalShortcut gives the server's form of a shortcut, "cmd+shift+r"
+// (modifiers in the order cmd, shift, opt, ctrl), or null when it isn't one.
+const shortcutKeys = new Set([
+  ..."abcdefghijklmnopqrstuvwxyz0123456789",
+  ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`),
+  "space",
+  ..."-=[];',./\\`",
+])
+function canonicalShortcut(text: string): string | null {
+  const parts = text
+    .toLowerCase()
+    .split("+")
+    .map((p) => p.trim())
+  const key = parts.pop() ?? ""
+  const alias: Record<string, string> = {
+    command: "cmd",
+    option: "opt",
+    alt: "opt",
+    control: "ctrl",
+  }
+  const mods = new Set<string>()
+  for (const p of parts) {
+    const m = alias[p] ?? p
+    if (!["cmd", "shift", "opt", "ctrl"].includes(m) || mods.has(m)) return null
+    mods.add(m)
+  }
+  if (!shortcutKeys.has(key)) return null
+  if (!mods.has("cmd") && !mods.has("opt") && !mods.has("ctrl")) return null
+  return [
+    ...["cmd", "shift", "opt", "ctrl"].filter((m) => mods.has(m)),
+    key,
+  ].join("+")
+}
+
 function patchSettings(patch: Record<string, unknown>) {
+  const clean: Record<string, unknown> = { ...patch }
+  delete clean.secrets
   for (const [k, v] of Object.entries(patch)) {
     if (k === "secrets") continue
     const kind = settingKinds[k]
@@ -516,8 +560,39 @@ function patchSettings(patch: Record<string, unknown>) {
       throw new HttpError(400, "bad_request", "countdown is 0 to 10 seconds.")
     if (k === "zoomLevel" && ((v as number) < 1.2 || (v as number) > 3))
       throw new HttpError(400, "bad_request", "zoomLevel is 1.2 to 3.")
+    if (
+      k === "s3PresignHours" &&
+      (!Number.isInteger(v) || (v as number) < 1 || (v as number) > 168)
+    )
+      throw new HttpError(400, "bad_request", "s3PresignHours is 1 to 168.")
+    if (
+      (k === "recordingsFolder" || (k === "rnnoiseModelPath" && v !== "")) &&
+      !(v as string).startsWith("/")
+    )
+      throw new HttpError(400, "bad_request", `${k} must be an absolute path.`)
+    if (k === "shortcutRecord" || k === "shortcutPause") {
+      const c = canonicalShortcut(v as string)
+      if (!c)
+        throw new HttpError(
+          400,
+          "bad_request",
+          `${k} can't be ${JSON.stringify(v)}.`,
+          "Use ⌘, ⌥ or ⌃ with a letter, digit, F1–F12, space or punctuation."
+        )
+      clean[k] = c
+    }
   }
-  Object.assign(state.settings, patch)
+  const record = (clean.shortcutRecord ??
+    state.settings.shortcutRecord) as string
+  const pause = (clean.shortcutPause ?? state.settings.shortcutPause) as string
+  if (record === pause)
+    throw new HttpError(
+      400,
+      "bad_request",
+      "shortcutPause can't be the same as shortcutRecord."
+    )
+  // All or nothing: nothing above changed state.
+  Object.assign(state.settings, clean)
   broadcast("settings", state.settings)
   return state.settings
 }
@@ -726,7 +801,7 @@ async function route(req: Request): Promise<Response> {
           throw new HttpError(
             404,
             "not_found",
-            "No thumbnail without a local file."
+            "This recording has no thumbnail."
           )
         return serveFile(
           req,
@@ -743,9 +818,11 @@ async function route(req: Request): Promise<Response> {
   }
 
   if (!path.startsWith("/api/"))
-    return new Response(
-      "The mock serves only /api, /media and /auth. Open the Vite dev server.",
-      { status: 404 }
+    throw new HttpError(
+      404,
+      "not_found",
+      "The mock serves only /api, /media and /auth.",
+      "Open the Vite dev server instead."
     )
 
   // ---- API
@@ -822,19 +899,40 @@ async function route(req: Request): Promise<Response> {
     return json({ driveClientSecret: state.settings.secrets.driveClientSecret })
   }
   if (path === "/api/drive/connect" && method === "POST") {
+    if (driveSignIn)
+      throw new HttpError(
+        409,
+        "busy",
+        "A Google sign-in is already open.",
+        "Finish it in the browser tab that opened."
+      )
     if (
       !state.settings.driveClientId ||
       !state.settings.secrets.driveClientSecret
     )
       throw new HttpError(
-        400,
+        409,
         "not_configured",
         "Google Drive needs an OAuth client ID and secret first.",
         "Fill them in above, then connect."
       )
-    setTimeout(() => {
-      state.settings.secrets.driveConnected = true
-      broadcast("settings", state.settings)
+    // A client ID with "fail" in it fails, to try the error toast.
+    const fails = state.settings.driveClientId.includes("fail")
+    driveSignIn = setTimeout(() => {
+      driveSignIn = undefined
+      if (!fails) {
+        state.settings.secrets.driveConnected = true
+        broadcast("settings", state.settings)
+      }
+      broadcast(
+        "driveConnect",
+        fails
+          ? {
+              ok: false,
+              message: "Google refused the sign-in: invalid_client.",
+            }
+          : { ok: true, message: "MacRec can upload to your Drive now." }
+      )
     }, 2000)
     return json({ started: true })
   }
@@ -893,16 +991,30 @@ async function route(req: Request): Promise<Response> {
         starred?: boolean
         trim?: { start: number; end: number } | null
       }>(req)
+      for (const k of Object.keys(b))
+        if (!["title", "starred", "trim"].includes(k))
+          throw new HttpError(400, "bad_request", `${k} can't be changed.`)
       if (
         b.title !== undefined &&
         (typeof b.title !== "string" || !b.title.trim())
       )
         throw new HttpError(400, "bad_request", "A title can't be empty.")
-      if (b.trim && !(b.trim.start >= 0 && b.trim.end > b.trim.start))
+      if (b.starred !== undefined && typeof b.starred !== "boolean")
+        throw new HttpError(400, "bad_request", "starred is true or false.")
+      if (
+        b.trim &&
+        !(
+          typeof b.trim.start === "number" &&
+          typeof b.trim.end === "number" &&
+          b.trim.start >= 0 &&
+          b.trim.end > b.trim.start &&
+          b.trim.end <= r.duration
+        )
+      )
         throw new HttpError(
           400,
           "bad_request",
-          "The trim's end must come after its start."
+          "trim must be within the recording, with its end after its start."
         )
       const patch: Partial<Recording> = {}
       if (b.title !== undefined) patch.title = b.title.trim()
@@ -911,7 +1023,13 @@ async function route(req: Request): Promise<Response> {
       return json(change(r, patch))
     }
     if (method === "DELETE") {
-      stopJob(r.id)
+      if (state.jobs.has(r.id) || isBusyStatus(r))
+        throw new HttpError(
+          409,
+          "busy",
+          "This recording is being worked on.",
+          "Cancel it first, then delete it."
+        )
       state.items = state.items.filter((x) => x.id !== r.id)
       broadcast("removed", { id: r.id })
       return new Response(null, { status: 204 })
@@ -924,9 +1042,7 @@ async function route(req: Request): Promise<Response> {
   if (m && method === "POST") {
     const r = find(m[1])
     if (!r) throw new HttpError(404, "not_found", "There is no such recording.")
-    const busy =
-      state.jobs.has(r.id) ||
-      ["processing", "uploading", "downloading"].includes(r.status)
+    const busy = state.jobs.has(r.id) || isBusyStatus(r)
     switch (m[2]) {
       case "process": {
         if (busy)
@@ -1004,11 +1120,24 @@ async function route(req: Request): Promise<Response> {
           )
         break
       case "delete-cloud":
+        if (busy)
+          throw new HttpError(
+            409,
+            "busy",
+            "This recording is being worked on.",
+            "Cancel it first."
+          )
         if (r.cloudOnly)
           throw new HttpError(
             400,
             "bad_request",
             "This is the only copy. Delete the recording instead."
+          )
+        if (!Object.keys(r.links).length)
+          throw new HttpError(
+            400,
+            "bad_request",
+            "This recording has no uploaded copies."
           )
         change(r, {
           links: {},

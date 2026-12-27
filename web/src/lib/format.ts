@@ -64,45 +64,68 @@ export function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`
 }
 
-// shortcutKeys: "cmd+shift+r" → ["⌘", "⇧", "R"].
+// Shortcuts are "cmd+shift+r" style: modifiers in the order cmd, shift, opt,
+// ctrl, then one key (docs/api.md). shortcutKeys shows them the way macOS
+// menus do, modifiers in the order ⌃⌥⇧⌘: "cmd+shift+r" → ["⇧", "⌘", "R"].
+const modifiers = ["cmd", "shift", "opt", "ctrl"] as const
 const glyph: Record<string, string> = {
-  cmd: "⌘",
-  shift: "⇧",
-  opt: "⌥",
   ctrl: "⌃",
+  opt: "⌥",
+  shift: "⇧",
+  cmd: "⌘",
 }
+const glyphOrder = ["ctrl", "opt", "shift", "cmd"]
+
 export function shortcutKeys(s: string): string[] {
   if (!s) return []
-  return s
-    .split("+")
-    .map(
-      (k) =>
-        glyph[k] ??
-        (k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1))
-    )
+  const parts = s.split("+")
+  const key = parts.pop() ?? ""
+  const mods = glyphOrder.filter((m) => parts.includes(m)).map((m) => glyph[m])
+  return [
+    ...mods,
+    key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1),
+  ]
+}
+
+// The keys a global shortcut can use, by KeyboardEvent.code.
+const codeKeys: Record<string, string> = {
+  Space: "space",
+  Minus: "-",
+  Equal: "=",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Semicolon: ";",
+  Quote: "'",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Backslash: "\\",
+  Backquote: "`",
+}
+function keyFor(code: string): string | null {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase()
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5)
+  if (/^F([1-9]|1[0-2])$/.test(code)) return code.toLowerCase()
+  return codeKeys[code] ?? null
 }
 
 // shortcutFrom turns a key press into "cmd+shift+r", or null when it has no
-// modifier (a global shortcut needs one) or is a modifier alone.
+// ⌘, ⌥ or ⌃ (a global shortcut needs one), is a modifier alone, or uses a
+// key the app can't register.
 export function shortcutFrom(
   e: Pick<
     KeyboardEvent,
     "key" | "code" | "metaKey" | "shiftKey" | "altKey" | "ctrlKey"
   >
 ): string | null {
-  if (["Meta", "Shift", "Alt", "Control"].includes(e.key)) return null
   if (!e.metaKey && !e.ctrlKey && !e.altKey) return null
-  let key = e.code.startsWith("Key")
-    ? e.code.slice(3).toLowerCase()
-    : e.code.startsWith("Digit")
-      ? e.code.slice(5)
-      : e.key.toLowerCase()
-  if (key === " ") key = "space"
-  const mods = [
-    e.metaKey && "cmd",
-    e.shiftKey && "shift",
-    e.altKey && "opt",
-    e.ctrlKey && "ctrl",
-  ].filter(Boolean)
-  return [...mods, key].join("+")
+  const key = keyFor(e.code)
+  if (!key) return null
+  const on = {
+    cmd: e.metaKey,
+    shift: e.shiftKey,
+    opt: e.altKey,
+    ctrl: e.ctrlKey,
+  }
+  return [...modifiers.filter((m) => on[m]), key].join("+")
 }

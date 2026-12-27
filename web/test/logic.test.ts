@@ -26,7 +26,14 @@ describe("format", () => {
     )
   })
   it("reads and writes shortcuts", () => {
-    expect(shortcutKeys("cmd+shift+r")).toEqual(["⌘", "⇧", "R"])
+    expect(shortcutKeys("cmd+shift+r")).toEqual(["⇧", "⌘", "R"])
+    expect(shortcutKeys("cmd+shift+opt+ctrl+f5")).toEqual([
+      "⌃",
+      "⌥",
+      "⇧",
+      "⌘",
+      "F5",
+    ])
     const press = {
       key: "r",
       code: "KeyR",
@@ -42,6 +49,25 @@ describe("format", () => {
     expect(
       shortcutFrom({ ...press, key: "Shift", code: "ShiftLeft" })
     ).toBeNull()
+    // Canonical order whatever is held, and the key by position, not by the
+    // character it types (⌥ and ⇧ change that).
+    expect(
+      shortcutFrom({ ...press, key: "®", ctrlKey: true, altKey: true })
+    ).toBe("cmd+shift+opt+ctrl+r")
+    expect(shortcutFrom({ ...press, key: "_", code: "Minus" })).toBe(
+      "cmd+shift+-"
+    )
+    expect(shortcutFrom({ ...press, key: "|", code: "Backslash" })).toBe(
+      "cmd+shift+\\"
+    )
+    expect(shortcutFrom({ ...press, key: "F12", code: "F12" })).toBe(
+      "cmd+shift+f12"
+    )
+    // Keys the app can't register.
+    expect(
+      shortcutFrom({ ...press, key: "ArrowUp", code: "ArrowUp" })
+    ).toBeNull()
+    expect(shortcutFrom({ ...press, key: "F13", code: "F13" })).toBeNull()
   })
 })
 

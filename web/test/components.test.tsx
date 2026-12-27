@@ -129,6 +129,24 @@ describe("DeleteDialog", () => {
     expect(onConfirm).toHaveBeenCalledWith(true)
   })
 
+  it("keeps the cloud copies of a cloud-only recording unless asked", async () => {
+    const onConfirm = vi.fn()
+    render(
+      <DeleteDialog
+        recording={rec({ cloudOnly: true, links: { s3: "https://s" } })}
+        open
+        onOpenChange={() => {}}
+        onConfirm={onConfirm}
+      />
+    )
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "leaves the copies there"
+    )
+    expect(screen.getByRole("checkbox")).not.toBeChecked()
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }))
+    expect(onConfirm).toHaveBeenCalledWith(false)
+  })
+
   it("has no cloud choice for a recording that was never uploaded", async () => {
     const onConfirm = vi.fn()
     render(
@@ -312,5 +330,40 @@ describe("LiveProvider", () => {
       src.onerror?.call(src as unknown as EventSource, new Event("error"))
     )
     expect(screen.getByTestId("conn")).toHaveTextContent("lost")
+  })
+
+  it("reads the settings again when Google sign-in finishes", async () => {
+    const urls: string[] = []
+    let connected = false
+    setFetch(async (url: string) => {
+      urls.push(url)
+      if (url === "/api/library")
+        return new Response(JSON.stringify({ items: [] }))
+      if (url === "/api/settings")
+        return new Response(
+          JSON.stringify({ secrets: { driveConnected: connected } })
+        )
+      return new Response("{}")
+    })
+    const { factory, emit } = fakeSource()
+    function Probe() {
+      const live = useLive()
+      return (
+        <span data-testid="drive">
+          {String(live.settings?.secrets.driveConnected ?? "-")}
+        </span>
+      )
+    }
+    render(
+      <LiveProvider factory={factory}>
+        <Probe />
+      </LiveProvider>
+    )
+    connected = true
+    emit("driveConnect", { ok: true, message: "Signed in." })
+    await waitFor(() =>
+      expect(screen.getByTestId("drive")).toHaveTextContent("true")
+    )
+    expect(urls).toEqual(["/api/settings"])
   })
 })

@@ -105,6 +105,9 @@ export function liveReducer(s: LiveState, a: LiveAction): LiveState {
           return { ...s, permissions: a.data }
         case "settings":
           return { ...s, settings: a.data }
+        case "driveConnect":
+          // The provider shows it and reads the settings again.
+          return s
       }
   }
   return s

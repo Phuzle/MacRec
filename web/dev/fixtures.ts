@@ -82,6 +82,7 @@ const fixtureThumbs: Record<string, number> = {
   [ids.processed]: 5,
   [ids.recorded]: 6,
   [ids.starred]: 2,
+  [ids.cloudOnly]: 5,
 }
 export function thumbOf(id: string) {
   if (fixtureThumbs[id]) return fixtureThumbs[id]
@@ -171,7 +172,8 @@ export function recordings(now = Date.now()): Recording[] {
       sizeBytes: 0,
       links: { s3: s3(ids.cloudOnly) },
       shareLink: s3(ids.cloudOnly),
-      media: media(ids.cloudOnly, { stream: true, thumb: false }),
+      // A cached thumbnail outlives the local files.
+      media: media(ids.cloudOnly, { stream: true }),
     }),
     r(ids.starred, 40 * day, {
       title: "How the library sync works",

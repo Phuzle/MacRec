@@ -79,6 +79,11 @@ describe("request", () => {
       status: 502,
       code: "internal",
     })
+    respond(404, "Not found")
+    await expect(api.about()).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
   })
 
   it("calls the signed-out handler on 401", async () => {

@@ -79,3 +79,7 @@ GH_TOKEN=$(gh auth token -u shivamdevs) scripts/release.sh v0.1.0 --publish
 
 ## Credits
 `Resources/rnnoise/sh.rnnn` is the "somnolent-hogwash" RNNoise model (speech, recording-environment noise) from [GregorR/rnnoise-models](https://github.com/GregorR/rnnoise-models/tree/3eee541a283fd3b8f81b85b1748e3b9ccbefa04d/somnolent-hogwash-2018-09-01) (sha256 `70bb6685eb0c2a1d18e2918dca3fbfbd39317010b1802eb1b6ea73a92f3fdec0`). Its README says the models aren't creative works and so aren't subject to copyright. ffmpeg's `arnndn` filter runs it.
+
+## License
+
+MacRec is free software under the [GNU Affero General Public License v3.0](LICENSE).

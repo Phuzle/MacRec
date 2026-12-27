@@ -103,7 +103,7 @@ import HTTPTypes
             let js = try await client.execute(uri: "/assets/app-1234.js", method: .get, headers: [.cookie: cookie])
             #expect(js.headers[.contentType]?.hasPrefix("text/javascript") == true)
             #expect(js.headers[.cacheControl]?.contains("immutable") == true)
-            let route = try await client.execute(uri: "/recording/abc", method: .get, headers: [.cookie: cookie])
+            let route = try await client.execute(uri: "/recordings/abc", method: .get, headers: [.cookie: cookie])
             #expect(String(buffer: route.body) == "<html>app</html>", "client-side routes get the app")
             let missing = try await client.execute(uri: "/assets/missing.js", method: .get, headers: [.cookie: cookie])
             #expect(missing.status == .notFound)

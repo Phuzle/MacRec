@@ -28,7 +28,7 @@ struct GeneralSettings: View {
                 HStack {
                     Button("Choose…") { chooseFolder() }
                     if Paths.hasCustomRecordings { Button("Use default") { try? Paths.setRecordings(nil); folderText = Paths.recordingsDisplay } }
-                    Button("Reveal in Finder") { NSWorkspace.shared.open(Paths.recordings) }
+                    Button("Reveal in Finder") { FolderActions.reveal(Paths.recordings) }
                 }
                 Text("Applies to new recordings. Existing ones stay where they are.").font(.caption).foregroundStyle(.secondary)
             }
@@ -39,10 +39,7 @@ struct GeneralSettings: View {
     }
 
     private func chooseFolder() {
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true; p.prompt = "Use this folder"
-        p.directoryURL = Paths.recordings
-        if p.runModal() == .OK, let u = p.url { try? Paths.setRecordings(u.path); folderText = Paths.recordingsDisplay }
+        Task { _ = try? await FolderActions.chooseRecordings(); folderText = Paths.recordingsDisplay }
     }
 
     private func row(_ title: String, _ p: Perm, action: @escaping () -> Void) -> some View {

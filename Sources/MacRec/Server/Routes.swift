@@ -53,6 +53,10 @@ enum Routes {
         api.post("test/:which") { _, ctx in APIJSON.response(try await Backend.test(try ctx.parameters.require("which"))) }
         api.get("storage") { _, _ in APIJSON.response(await Backend.storage()) }
 
+        // Folders
+        api.post("folders/recordings/choose") { _, _ in APIJSON.response(try await Backend.chooseRecordingsFolder()) }
+        api.post("folders/:which/reveal") { _, ctx in APIJSON.response(try await Backend.revealFolder(try ctx.parameters.require("which"))) }
+
         // Library
         api.get("library") { _, _ in APIJSON.response(await Backend.library()) }
         api.get("library/:id") { _, ctx in APIJSON.response(try await Backend.get(try ctx.parameters.require("id"))) }
@@ -77,6 +81,7 @@ enum Routes {
         api.post("library/:id/cancel") { _, ctx in APIJSON.response(try await Backend.cancelJob(try ctx.parameters.require("id"))) }
         api.post("library/:id/reveal") { _, ctx in APIJSON.response(try await Backend.reveal(try ctx.parameters.require("id"))) }
         api.post("library/:id/copy-link") { _, ctx in APIJSON.response(try await Backend.copyLink(try ctx.parameters.require("id"))) }
+        api.post("library/:id/delete-cloud") { _, ctx in APIJSON.response(try await Backend.deleteCloud(try ctx.parameters.require("id"))) }
         api.delete("library/:id") { req, ctx in
             let cloud = ["1", "true"].contains(req.uri.queryParameters["cloud"].map(String.init) ?? "")
             try await Backend.delete(try ctx.parameters.require("id"), cloud: cloud)
@@ -111,7 +116,7 @@ enum Routes {
             return try await FileResponder.respond(file: url, request: req, context: ctx, contentType: "image/jpeg")
         }
 
-        // Unknown API paths are JSON 404s; everything else is the web UI.
+        // Unknown API and media paths are JSON 404s; every other GET is the web UI (a file, or index.html).
         api.on("**", method: .get) { _, _ -> Response in throw APIError(.not_found, "No such route.", fix: nil) }
         router.get("/") { req, ctx in try await assets.respond(req, context: ctx) }
         router.get("**") { req, ctx in try await assets.respond(req, context: ctx) }

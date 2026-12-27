@@ -50,6 +50,31 @@ enum RecordingActions {
     }
 }
 
+/// The recordings and support folders: choosing and showing them. Settings and the API share this.
+@MainActor
+enum FolderActions {
+    /// The native folder picker, in front of other apps. Returns the chosen path (already saved as the
+    /// recordings folder), or nil if cancelled. Throws if the folder can't be used.
+    static func chooseRecordings() async throws -> String? {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
+        p.allowsMultipleSelection = false
+        p.prompt = "Use this folder"; p.message = "Choose where MacRec saves new recordings."
+        p.directoryURL = Paths.recordings
+        p.level = .floating
+        NSApp.activate(ignoringOtherApps: true)
+        let response = await withCheckedContinuation { (c: CheckedContinuation<NSApplication.ModalResponse, Never>) in
+            p.begin { c.resume(returning: $0) }
+            p.makeKeyAndOrderFront(nil)
+        }
+        guard response == .OK, let u = p.url else { return nil }
+        try Paths.setRecordings(u.path)
+        return Paths.recordings.path
+    }
+
+    static func reveal(_ folder: URL) { NSWorkspace.shared.open(folder) }
+}
+
 extension Thumbs {
     /// A JPEG still for the web UI, made once and kept as `thumb.jpg` in the recording's folder
     /// (made again when the video is newer than it, after a re-export).

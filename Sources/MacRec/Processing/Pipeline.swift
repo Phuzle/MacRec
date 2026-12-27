@@ -226,6 +226,35 @@ final class Pipeline: ObservableObject {
         if lib.get(id) != nil { lib.delete(id) }
     }
 
+    enum CloudDeleteError: LocalizedError {
+        case notFound, busy, cloudOnly, notUploaded, failed(String)
+        var errorDescription: String? {
+            switch self {
+            case .notFound: return "There's no such recording."
+            case .busy: return "Something is still running for this recording."
+            case .cloudOnly: return "This recording is only in the cloud, so deleting the cloud copies would delete it. Delete the recording instead."
+            case .notUploaded: return "This recording has no uploaded copies."
+            case .failed(let m): return m
+            }
+        }
+    }
+
+    /// Deletes the uploaded copies without asking (the web UI asks) and keeps the files on this Mac.
+    /// Copies that fail to delete stay in `links`, with `error` set, and this throws.
+    func deleteCloudCopies(_ id: UUID) async throws {
+        guard let rec = lib.get(id) else { throw CloudDeleteError.notFound }
+        guard !isBusy(id) else { throw CloudDeleteError.busy }
+        guard !(rec.links ?? [:]).isEmpty else { throw CloudDeleteError.notUploaded }
+        guard !rec.isCloudOnly else { throw CloudDeleteError.cloudOnly }
+        let t = Task { await doDeleteFromCloud(id, confirmed: true) }
+        tasks[id] = t
+        await t.value
+        tasks[id] = nil
+        if let left = lib.get(id), !(left.links ?? [:]).isEmpty {
+            throw CloudDeleteError.failed(left.error ?? "Some cloud copies couldn't be deleted.")
+        }
+    }
+
     private func doDeleteFromCloud(_ id: UUID, confirmed: Bool = false) async {
         guard let rec = lib.get(id), let links = rec.links, !links.isEmpty else { return }
         let names = links.keys.sorted().map { $0 == "s3" ? "S3" : "Google Drive" }.joined(separator: " and ")

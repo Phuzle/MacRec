@@ -106,17 +106,20 @@ struct WebAssets: Sendable {
         guard request.method == .get || request.method == .head else {
             throw APIError(.not_found, "No such route.", fix: nil)
         }
-        guard let root else { return Pages.html(Pages.notBuilt) }
         let path = request.uri.path.removingPercentEncoding ?? request.uri.path
         let comps = path.split(separator: "/").map(String.init)
+        // Unmatched API and media paths never get the app.
+        if comps.first == "api" || comps.first == "media" { throw APIError(.not_found, "No such route.", fix: nil) }
+        guard let root else { return Pages.html(Pages.notBuilt) }
         guard !comps.contains(where: { $0 == ".." || $0.hasPrefix(".") }) else { throw APIError(.not_found, "No such file.", fix: nil) }
         var file = comps.reduce(root) { $0.appendingPathComponent($1) }
         var isDir: ObjCBool = false
         if comps.isEmpty || (FileManager.default.fileExists(atPath: file.path, isDirectory: &isDir) && isDir.boolValue) {
             file = root.appendingPathComponent("index.html")
         } else if !FileManager.default.fileExists(atPath: file.path) {
-            // Client-side routes (/recording/<id>, /settings/audio) get the app; missing files stay 404.
-            guard (comps.last ?? "").contains(".") == false else { throw APIError(.not_found, "No such file.", fix: nil) }
+            // Client-side routes (/recordings/<id>, /settings/audio) get the app. A missing build file stays 404,
+            // so a stale page asking for an old bundle fails loudly instead of getting HTML as JavaScript.
+            guard comps.first != "assets" else { throw APIError(.not_found, "No such file.", fix: nil) }
             file = root.appendingPathComponent("index.html")
         }
         guard file.standardizedFileURL.path.hasPrefix(root.path) else { throw APIError(.not_found, "No such file.", fix: nil) }

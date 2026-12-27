@@ -165,6 +165,25 @@ enum Backend {
                         folders: .init(recordings: Paths.recordings.path, support: Paths.support.path), port: port)
     }
 
+    // MARK: Folders
+
+    struct ChosenFolder: Encodable, Sendable { @Null var path: String? }
+    struct OK: Encodable, Sendable { var ok = true }
+
+    static func chooseRecordingsFolder() async throws -> ChosenFolder {
+        do { return ChosenFolder(path: try await FolderActions.chooseRecordings()) }
+        catch { throw SettingsMapping.bad("recordingsFolder", "can't be used: \(error.localizedDescription)") }
+    }
+
+    static func revealFolder(_ which: String) throws -> OK {
+        switch which {
+        case "recordings": FolderActions.reveal(Paths.recordings)
+        case "support": FolderActions.reveal(Paths.support)
+        default: throw APIError(.not_found, "No such folder.", fix: nil)
+        }
+        return OK()
+    }
+
     // MARK: Library
 
     static func recording(_ id: String) throws -> Recording {
@@ -287,6 +306,21 @@ enum Backend {
         catch {
             throw APIError(.internal, error.localizedDescription, fix: "The recording is still in the library. Try again, or delete the cloud copy by hand.")
         }
+    }
+
+    static func deleteCloud(_ id: String) async throws -> RecordingDTO {
+        let r = try recording(id)
+        do { try await pipeline.deleteCloudCopies(r.id) }
+        catch let e as Pipeline.CloudDeleteError {
+            switch e {
+            case .notFound: throw APIError.notFound
+            case .busy: throw APIError.busy(e.localizedDescription)
+            case .cloudOnly: throw APIError(.bad_request, e.localizedDescription, fix: "Delete the recording, with its cloud copies.")
+            case .notUploaded: throw APIError(.bad_request, e.localizedDescription, fix: nil)
+            case .failed(let m): throw APIError(.internal, m, fix: "Try again, or delete the cloud copy by hand.")
+            }
+        }
+        return try get(id)
     }
 
     // MARK: Media

@@ -9,7 +9,10 @@ as the code that needs the change. `GET /api/about` returns `apiVersion: 1`.
 - Server: Hummingbird 2 inside the app, `127.0.0.1` only. Default port `7341`; if taken, the next
   free one up to `7360`. The port in use is in `GET /api/about` and in the app's menu.
 - Web assets: `MacRec.app/Contents/Resources/web` (the built `web/dist`). `MACREC_WEB_DIR=<path>`
-  overrides it (for development).
+  overrides it (for development). The UI routes in the browser (`/`, `/recordings/:id`,
+  `/settings`, `/settings/:section`, `/welcome`): any `GET` outside `/api`, `/media` and `/auth`
+  that is not a file in the web folder answers `index.html` (after the session check), so links
+  and reloads work. A missing file under `/assets/` is still `404`.
 - JSON everywhere, `camelCase` keys, dates as ISO 8601 strings in UTC, durations in seconds
   (number), sizes in bytes (number). Missing optional values are `null`, never left out.
 - Errors: HTTP 4xx/5xx with `{ "error": { "code": string, "message": string, "fix": string | null } }`.
@@ -192,12 +195,15 @@ interface About {
 | `POST /api/drive/disconnect` | | `Settings` |
 | `POST /api/test/{s3,drive}` | | `{ ok: boolean, message: string }` |
 | `GET /api/storage` | | `Storage` |
+| `POST /api/folders/recordings/choose` | | `{ path: string \| null }`; opens the native folder picker on the Mac (MacRec comes to the front), `null` if cancelled; the choice becomes `recordingsFolder` and a `settings` event follows a change. `400 bad_request` if the folder can't be used. |
+| `POST /api/folders/{recordings,support}/reveal` | | `{ ok: true }`; shows the folder in Finder |
 | `GET /api/library` | | `{ items: Recording[] }`, newest first |
 | `GET /api/library/:id` | | `Recording` |
 | `PATCH /api/library/:id` | `{ title?: string, starred?: boolean, trim?: { start, end } \| null }` | `Recording`. `title` non-empty; `trim` in seconds of the raw capture, `0 ≤ start < end ≤ duration`. Other keys → `400`. Trim takes effect on the next `process`. |
 | `POST /api/library/:id/process` | `{ skipRnnoise?: boolean, profile?: "share"\|"web"\|"archive" }` | `Recording` (job started, `status: "processing"`). `profile` applies to this run only. `409 busy` if a job is running; `400` if the raw capture isn't on this Mac; `409 not_configured` without ffmpeg. |
 | `POST /api/library/:id/upload` | `{ destinations?: Destination[] }` | `Recording`. Default: every destination on in Settings. `409 not_configured` when none is on or one isn't set up; `409 busy`. |
 | `POST /api/library/:id/{download,cancel,reveal,copy-link}` | | `Recording`. `copy-link` puts `shareLink` on the Mac's clipboard (`400` when there's none); `reveal` shows the file in Finder (`400` when cloud-only); `download` needs a stored cloud id (`400`); `cancel` is a no-op when idle. |
+| `POST /api/library/:id/delete-cloud` | | `Recording`; deletes the uploaded copies and clears `links` (and `shareLink`), keeps the local files. `400 bad_request` when the item is cloud-only (use `DELETE ?cloud=1`) or has no uploaded copies. Same error rules as `DELETE ?cloud=1`: `409 busy` while a job runs; if a cloud delete fails, `500 internal` and the copies that failed stay in `links`, with `error` set. |
 | `DELETE /api/library/:id?cloud=1` | | `204`; `cloud=1` also deletes the uploaded copies. No confirmation dialog on the Mac: the web UI asks. Local files go to the Trash. Without `cloud=1` the cloud copies stay, even for a cloud-only item (it only leaves the library). If a cloud delete fails: `500 internal`, the item stays with `error` set. `409 busy` while a job runs. |
 | `GET /media/:id/{final,raw}` | | the file; supports `Range` (206) so `<video>` can seek. One range per request (`bytes=a-b`, `a-`, `-n`); several ranges get the whole file (200); out of range is `416` with `Content-Range: bytes */<size>`. |
 | `GET /media/:id/stream` | | `302` to a presigned S3 URL, or proxies Drive with `Range` |

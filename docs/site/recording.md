@@ -5,11 +5,22 @@ description: Record a display, a window or a region, with the menu, the shortcut
 
 ## The menu
 
-Click the MacRec icon in the menu bar. It is a standard Mac menu: it closes as soon as you choose an item, and the arrow keys, Return and Esc work.
+Click the MacRec icon in the menu bar to open its panel. Click outside it, or press Esc, to close it.
 
 ![The MacRec menu](images/menu.png)
 
-<!-- check against 0.2 build --> <!-- menu.png: native screenshot, not taken yet -->
+From the top:
+
+- **MacRec** and what it is doing: **Ready** (with the countdown, if you have one), **Starting in 3…**, **Recording**, **Paused** or **Saving…**. The buttons on the right open the [library](library.md) (**⌘O**) and [Settings](settings.md) (**⌘,**); **⋯** has **Setup steps…** and **Quit MacRec**.
+- **Display**, **Window** and **Region** (**⌘1**, **⌘2**, **⌘3**): what to record. Below them, pick the display or the window. For a region, it shows the last area you picked; **Pick again** forgets it.
+- **Microphone**, **System audio** and **Camera bubble**.
+- The record button, which says what it records and shows your record shortcut. In Window mode it says **Choose a window first** until you pick one.
+
+While MacRec counts down, the panel shows the countdown and **Cancel**. While it records, it shows the time, pause or resume, and **Stop**. You can switch the microphone and the camera bubble during a recording, from the panel or the HUD. The display and system audio stay as they were when you started.
+
+### The right-click menu
+
+Right-click the icon, or Control-click it, for a standard Mac menu with the same commands and your recent recordings. It closes as soon as you choose an item, and the arrow keys, Return and Esc work.
 
 The first items change with what MacRec is doing:
 
@@ -20,7 +31,7 @@ The first items change with what MacRec is doing:
 | Recording | **Stop**, with the time, and **Pause** or **Resume** |
 | Saving | **Saving the recording…** |
 
-The rest of the menu:
+The rest of the right-click menu:
 
 | Item | What it does |
 | --- | --- |
@@ -33,7 +44,7 @@ The rest of the menu:
 | **Settings…** | Opens [Settings](settings.md) in your browser, signed in |
 | **Quit MacRec** | Quits MacRec |
 
-You can't change the display, microphone, system audio or camera bubble while a recording runs.
+In this menu you can't change the display, microphone, system audio or camera bubble while a recording runs. Use the panel or the HUD for that.
 
 Each time you choose **Open MacRec** or **Settings…**, MacRec opens a new tab. If its web server can't start, you get an alert with the reason instead. See [Troubleshooting](troubleshooting.md#the-web-ui-doesnt-open-or-asks-you-to-sign-in).
 
@@ -60,9 +71,10 @@ If something stops MacRec from recording, the menu says so in a grey line with a
 | --- | --- |
 | **⌘⇧R** | Start recording, or stop. During the countdown, cancel. |
 | **⌘⇧P** | Pause, or resume |
-| **⌘O** | Open MacRec (while the menu is open) |
-| **⌘,** | Settings (while the menu is open) |
-| **⌘Q** | Quit MacRec (while the menu is open) |
+| **⌘1**, **⌘2**, **⌘3** | Display, Window or Region (while the panel is open) |
+| **⌘O** | Open MacRec (while the panel or the menu is open) |
+| **⌘,** | Settings (while the panel or the menu is open) |
+| **⌘Q** | Quit MacRec (while the right-click menu is open) |
 
 **⌘⇧R** and **⌘⇧P** work in any app. Change them in [Settings › Shortcuts](settings.md#shortcuts); the menu and the HUD's tooltips then show your keys. **⌘⇧R** starts the mode chosen under **Record** in [Settings › Recording](settings.md#recording).
 
@@ -70,13 +82,9 @@ If something stops MacRec from recording, the menu says so in a grey line with a
 
 **Display.** The whole screen of one display. The camera bubble is part of the video.
 
-**Window.** Open **Record Window** and choose a window. MacRec records only that window, even when other windows cover it or you move it. The camera bubble is not part of a window recording.
+**Window.** Choose **Window** in the panel and pick a window, or open **Record Window** in the right-click menu. MacRec records only that window, even when other windows cover it or you move it. The camera bubble is not part of a window recording.
 
-**Region.** Choose **Record Region…**. The screen under the pointer dims. Drag over the part you want to record; the size shows as you drag. Press **Esc** to cancel. A region smaller than 40 × 40 points also cancels.
-
-![Picking a region](images/region.png)
-
-<!-- check against 0.2 build --> <!-- region.png: native screenshot, not taken yet -->
+**Region.** Choose **Region** and click **Record region**, or **Record Region…** in the right-click menu. The screen under the pointer dims. Drag over the part you want to record; the size shows as you drag. Press **Esc** to cancel. A region smaller than 40 × 40 points also cancels.
 
 Each region recording asks for the region again. The camera bubble is part of a region recording when it is inside the region.
 
@@ -93,10 +101,6 @@ While you record, a small bar floats on the screen with:
 - a red dot (orange while paused) and the time
 - your mic level. It is dimmed when the mic is off, and shows a warning sign when the mic has been silent for 10 seconds or is clipping. Hover over it to see which.
 - pause or resume, and stop
-
-![The HUD](images/hud.png)
-
-<!-- check against 0.2 build --> <!-- hud.png: native screenshot, not taken yet -->
 
 The HUD is never in the recording. It starts at the top of the screen, just below the menu bar. Drag it where you want it, and MacRec remembers the place. It stays clear of the menu bar and the Dock.
 

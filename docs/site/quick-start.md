@@ -25,14 +25,12 @@ Click **Done**. MacRec keeps running in the menu bar. You can open this page aga
 
 1. Click the MacRec icon in the menu bar.
 
-   ![The MacRec menu](images/menu.png) <!-- check against 0.2 build --> <!-- native screenshot, not taken yet -->
+   ![The MacRec menu](images/menu.png)
 
-2. Choose **Record Display**, or press **⌘⇧R**. The menu closes and a 3-second countdown starts. Press **⌘⇧R** again during the countdown to cancel.
-3. Do what you want to show. The HUD shows the time and your mic level. It is not in the recording.
+2. Click **Record display**, or press **⌘⇧R**. The panel closes and a 3-second countdown starts. Press **⌘⇧R** again during the countdown to cancel.
+3. Do what you want to show. A small bar, the HUD, shows the time and your mic level. It is not in the recording.
 
-   ![The HUD](images/hud.png) <!-- check against 0.2 build --> <!-- native screenshot, not taken yet -->
-
-4. Press **⌘⇧R** again, click stop in the HUD, or choose **Stop** in the menu.
+4. Press **⌘⇧R** again, click stop in the HUD, or click **Stop** in the panel.
 
 You can also start a recording with **New recording** in the library.
 

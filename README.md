@@ -1,6 +1,8 @@
 # MacRec
 
-Native macOS screen recorder (ScreenCaptureKit). It lives in the menu bar. Its pages (Library, Recording, Settings and Welcome) are a web UI that the app serves on `127.0.0.1` and opens in your browser, already signed in. Sideload-only for now.
+Native macOS screen recorder (ScreenCaptureKit). It lives in the menu bar. Its pages (Library, Recording, Settings and Welcome) are a web UI that the app serves on `127.0.0.1` and opens in your browser, already signed in.
+
+Install it with Homebrew: `brew install --cask phuzle/tap/macrec`. The user guide is at [docs.phuzle.com/macrec](https://docs.phuzle.com/macrec).
 
 ## Build & run
 ```bash

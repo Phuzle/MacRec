@@ -22,19 +22,21 @@ enum WebUI {
                 // A page is already open and idle: it goes there, and its tab comes forward, instead of a new tab.
                 if reuse {
                     // One at a time: a second click while the first waits for the page (up to 1.5 s for a closed
-                    // tab) would pick the same page and open a second tab. A click for the same page is the same
-                    // request; one for another page runs after it.
+                    // tab) would pick the same page and open a second tab. A repeat of the request in flight is
+                    // that request; anything else runs after it, the last click winning.
                     if let current = opening {
-                        if path != current { queued = path }
+                        if path != current || queued != nil { queued = path }
                         return
                     }
                     opening = path
                     Task { @MainActor in
-                        await reuseOrOpen(port: port, path: path)
+                        var openedTab = await reuseOrOpen(port: port, path: path)
                         while let next = queued {
                             queued = nil
                             opening = next
-                            await reuseOrOpen(port: port, path: next)
+                            // A tab just opened: let it sign in and connect, so the next page goes there.
+                            if openedTab { await waitForPage() }
+                            openedTab = await reuseOrOpen(port: port, path: next)
                         }
                         opening = nil
                     }
@@ -51,13 +53,21 @@ enum WebUI {
     private static var opening: String?
     private static var queued: String?
 
-    private static func reuseOrOpen(port: Int, path: String) async {
+    /// Shows `path` in the open page, or opens a tab. Returns whether it opened a tab.
+    private static func reuseOrOpen(port: Int, path: String) async -> Bool {
         if let nonce = await WebServer.shared.hub.navigateNewestPage(path: AccessControl.safeNext(path)) {
             if printOnly { print("MacRec would reuse the open page: \(path)"); fflush(stdout) }
             else { BrowserTab.bringForward(marker: "#macrec-\(nonce)") }
-        } else {
-            openNewTab(port: port, path: path)
+            return false
         }
+        openNewTab(port: port, path: path)
+        return true
+    }
+
+    /// Waits (up to `timeout`) for a page of the web UI to connect.
+    private static func waitForPage(timeout: TimeInterval = 5) async {
+        let end = Date().addingTimeInterval(timeout)
+        while !WebServer.shared.hub.hasPage, Date() < end { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
     private static func openNewTab(port: Int, path: String) {

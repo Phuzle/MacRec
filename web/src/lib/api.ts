@@ -1,0 +1,366 @@
+// The typed client for the app's local API. Types mirror docs/api.md (v1):
+// change them there first, then here.
+
+export type RecStatus =
+  | "recorded"
+  | "processing"
+  | "processed"
+  | "uploading"
+  | "uploaded"
+  | "failed"
+  | "downloading"
+export type Destination = "drive" | "s3"
+export type ExportProfile = "share" | "web" | "archive"
+export type CaptureMode = "display" | "window" | "region"
+
+export interface Recording {
+  id: string
+  createdAt: string
+  title: string
+  duration: number
+  status: RecStatus
+  progress: number
+  error: string | null
+  note: string | null
+  starred: boolean
+  hasMic: boolean
+  hasSystem: boolean
+  hasFinal: boolean
+  hasRaw: boolean
+  cloudOnly: boolean
+  sizeBytes: number
+  trim: Trim | null
+  links: Partial<Record<Destination, string>>
+  shareLink: string | null
+  media: {
+    final: string | null
+    raw: string | null
+    stream: string | null
+    thumb: string | null
+    log: string | null
+  }
+}
+
+export interface Trim {
+  start: number
+  end: number
+}
+
+export type RecorderPhase =
+  "idle" | "countdown" | "recording" | "paused" | "finishing"
+export interface RecorderState {
+  phase: RecorderPhase
+  countdown: number | null
+  elapsed: number
+  elapsedText: string
+  lastError: string | null
+  mic: { level: number; warning: string | null }
+}
+
+export type Permission = "granted" | "denied" | "unknown"
+export interface Permissions {
+  screen: Permission
+  microphone: Permission
+  camera: Permission
+}
+export type PermissionKind = keyof Permissions
+
+export interface Sources {
+  displays: { id: number; name: string; width: number; height: number }[]
+  windows: { id: number; app: string; title: string }[]
+  mics: { id: string; name: string; isDefault: boolean }[]
+  cameras: { id: string; name: string }[]
+}
+
+export interface Settings {
+  // Recording
+  captureMode: CaptureMode
+  fps: 30 | 60
+  codec: "hevc" | "h264"
+  outputScale: "native" | "p2160" | "p1440" | "p1080"
+  countdown: number
+  showCursor: boolean
+  clickHighlight: boolean
+  cameraBubble: boolean
+  // Audio
+  recordSystemAudio: boolean
+  recordMic: boolean
+  micDeviceId: string | null
+  liveCleanMic: boolean
+  echoCancel: boolean
+  cleanAudio: boolean
+  rnnoiseEnabled: boolean
+  rnnoiseModelPath: string
+  normalizeLoudness: boolean
+  trimSilence: boolean
+  mixToSingleTrack: boolean
+  // Auto-zoom
+  autoZoom: boolean
+  zoomLevel: number
+  zoomOnlyBursts: boolean
+  // Export
+  autoProcess: boolean
+  exportProfile: ExportProfile
+  // Uploads
+  uploadDrive: boolean
+  uploadS3: boolean
+  autoUpload: boolean
+  afterUpload: "keep" | "deleteRaw" | "deleteLocal"
+  confirmDelete: boolean
+  copyLinkOnUpload: boolean
+  copyLinkFrom: Destination | null
+  s3Endpoint: string
+  s3Region: string
+  s3Bucket: string
+  s3Prefix: string
+  s3AccessKey: string
+  s3PathStyle: boolean
+  s3PublicBase: string
+  s3PresignHours: number
+  driveClientId: string
+  driveFolderId: string
+  driveShareAnyone: boolean
+  // Shortcuts
+  shortcutRecord: string
+  shortcutPause: string
+  // App
+  launchAtLogin: boolean
+  notifyWhenDone: boolean
+  recordingsFolder: string
+  onboarded: boolean
+  // Read-only
+  secrets: {
+    s3Secret: boolean
+    driveClientSecret: boolean
+    driveConnected: boolean
+  }
+}
+
+export type SettingsPatch = Partial<Omit<Settings, "secrets">>
+
+export interface Storage {
+  local: { usedBytes: number; freeBytes: number; count: number }
+  drive: {
+    usedBytes: number
+    limitBytes: number | null
+    appBytes: number
+    appCount: number
+  } | null
+  s3: { usedBytes: number; count: number } | null
+  errors: Partial<Record<Destination, string>>
+}
+
+export interface About {
+  apiVersion: 1
+  version: string
+  ffmpeg: { path: string; version: string } | null
+  folders: { recordings: string; support: string }
+  port: number
+  docs: "https://docs.phuzle.com/macrec"
+}
+
+export interface ErrorBody {
+  error: { code: ErrorCode; message: string; fix: string | null }
+}
+export type ErrorCode =
+  | "unauthorized"
+  | "forbidden_host"
+  | "forbidden_origin"
+  | "not_found"
+  | "bad_request"
+  | "busy"
+  | "permission_missing"
+  | "not_configured"
+  | "internal"
+
+// Events on GET /api/events, by name.
+export interface EventMap {
+  hello: { state: RecorderState; permissions: Permissions }
+  state: RecorderState
+  mic: { level: number }
+  recording: Recording
+  progress: { id: string; progress: number }
+  removed: { id: string }
+  permissions: Permissions
+  settings: Settings
+}
+export type EventName = keyof EventMap
+export const eventNames: EventName[] = [
+  "hello",
+  "state",
+  "mic",
+  "recording",
+  "progress",
+  "removed",
+  "permissions",
+  "settings",
+]
+
+// ApiError is an answer that was not 2xx: the server's message in plain
+// words, and what to do about it, if anything.
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: ErrorCode | "network"
+  readonly fix: string | null
+  constructor(
+    status: number,
+    code: ApiError["code"],
+    message: string,
+    fix: string | null = null
+  ) {
+    super(message)
+    this.name = "ApiError"
+    this.status = status
+    this.code = code
+    this.fix = fix
+  }
+}
+
+let onSignedOut: (() => void) | undefined
+// setSignedOutHandler is called on any 401: the page shows how to sign in.
+export function setSignedOutHandler(fn: (() => void) | undefined) {
+  onSignedOut = fn
+}
+
+type Fetch = (input: string, init?: RequestInit) => Promise<Response>
+let fetcher: Fetch = (input, init) => fetch(input, init)
+// setFetch swaps fetch (tests).
+export function setFetch(f: Fetch) {
+  fetcher = f
+}
+
+export async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<T> {
+  let res: Response
+  try {
+    res = await fetcher(path, {
+      method,
+      credentials: "same-origin",
+      headers:
+        body === undefined
+          ? { Accept: "application/json" }
+          : { Accept: "application/json", "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(
+      0,
+      "network",
+      "MacRec is not answering.",
+      "Check that MacRec is running in the menu bar."
+    )
+  }
+  if (res.status === 204) return undefined as T
+  const text = await res.text()
+  let data: unknown = undefined
+  if (text) {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = undefined
+    }
+  }
+  if (!res.ok) {
+    const err = (data as ErrorBody | undefined)?.error
+    if (res.status === 401) onSignedOut?.()
+    throw new ApiError(
+      res.status,
+      err?.code ?? "internal",
+      err?.message ?? `MacRec answered ${res.status}.`,
+      err?.fix ?? null
+    )
+  }
+  return data as T
+}
+
+const enc = encodeURIComponent
+
+export const api = {
+  about: () => request<About>("GET", "/api/about"),
+  state: () => request<RecorderState>("GET", "/api/state"),
+  start: (
+    body: { mode?: CaptureMode; displayId?: number; windowId?: number } = {}
+  ) => request<RecorderState>("POST", "/api/record/start", body),
+  stop: () => request<RecorderState>("POST", "/api/record/stop"),
+  pause: () => request<RecorderState>("POST", "/api/record/pause"),
+  resume: () => request<RecorderState>("POST", "/api/record/resume"),
+  cancel: () => request<RecorderState>("POST", "/api/record/cancel"),
+  sources: () => request<Sources>("GET", "/api/sources"),
+  permissions: () => request<Permissions>("GET", "/api/permissions"),
+  requestPermission: (kind: PermissionKind) =>
+    request<{ permissions: Permissions; openedSystemSettings: boolean }>(
+      "POST",
+      `/api/permissions/${kind}/request`
+    ),
+  settings: () => request<Settings>("GET", "/api/settings"),
+  patchSettings: (patch: SettingsPatch) =>
+    request<Settings>("PATCH", "/api/settings", patch),
+  setS3Secret: (secret: string) =>
+    request<{ s3Secret: boolean }>("PUT", "/api/secrets/s3", { secret }),
+  setDriveSecret: (clientSecret: string) =>
+    request<{ driveClientSecret: boolean }>("PUT", "/api/secrets/drive", {
+      clientSecret,
+    }),
+  driveConnect: () => request<{ started: true }>("POST", "/api/drive/connect"),
+  driveDisconnect: () => request<Settings>("POST", "/api/drive/disconnect"),
+  test: (dest: Destination) =>
+    request<{ ok: boolean; message: string }>("POST", `/api/test/${dest}`),
+  storage: () => request<Storage>("GET", "/api/storage"),
+  chooseFolder: () =>
+    request<{ path: string | null }>("POST", "/api/folders/recordings/choose"),
+  revealFolder: (which: "recordings" | "support") =>
+    request<{ ok: true }>("POST", `/api/folders/${which}/reveal`),
+  library: () => request<{ items: Recording[] }>("GET", "/api/library"),
+  recording: (id: string) =>
+    request<Recording>("GET", `/api/library/${enc(id)}`),
+  patchRecording: (
+    id: string,
+    patch: { title?: string; starred?: boolean; trim?: Trim | null }
+  ) => request<Recording>("PATCH", `/api/library/${enc(id)}`, patch),
+  process: (
+    id: string,
+    body: { skipRnnoise?: boolean; profile?: ExportProfile } = {}
+  ) => request<Recording>("POST", `/api/library/${enc(id)}/process`, body),
+  upload: (id: string, destinations?: Destination[]) =>
+    request<Recording>(
+      "POST",
+      `/api/library/${enc(id)}/upload`,
+      destinations ? { destinations } : {}
+    ),
+  download: (id: string) =>
+    request<Recording>("POST", `/api/library/${enc(id)}/download`),
+  cancelJob: (id: string) =>
+    request<Recording>("POST", `/api/library/${enc(id)}/cancel`),
+  reveal: (id: string) =>
+    request<Recording>("POST", `/api/library/${enc(id)}/reveal`),
+  copyLink: (id: string) =>
+    request<Recording>("POST", `/api/library/${enc(id)}/copy-link`),
+  deleteCloud: (id: string) =>
+    request<Recording>("POST", `/api/library/${enc(id)}/delete-cloud`),
+  remove: (id: string, opts: { cloud?: boolean } = {}) =>
+    request<void>(
+      "DELETE",
+      `/api/library/${enc(id)}${opts.cloud ? "?cloud=1" : ""}`
+    ),
+}
+
+// playable is the address <video> plays: the export, else the raw capture,
+// else the cloud stream.
+export function playable(r: Recording): string | null {
+  return r.media.final ?? r.media.raw ?? r.media.stream
+}
+
+export function isBusy(r: Pick<Recording, "status">) {
+  return (
+    r.status === "processing" ||
+    r.status === "uploading" ||
+    r.status === "downloading"
+  )
+}
+
+export function eventsUrl(opts: { micPreview?: boolean } = {}) {
+  return opts.micPreview ? "/api/events?micPreview=1" : "/api/events"
+}

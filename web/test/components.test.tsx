@@ -1,0 +1,316 @@
+import * as React from "react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
+
+import { DeleteDialog } from "@/components/delete-dialog"
+import { MicMeter } from "@/components/mic-meter"
+import { RecordingBar } from "@/components/recording-bar"
+import { RecordingCard, type CardActions } from "@/components/recording-card"
+import { StatusChip } from "@/components/status-chip"
+import { TrimEditor } from "@/components/trim-editor"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { setFetch, type Trim } from "@/lib/api"
+import { LiveProvider, useLive, type SourceFactory } from "@/lib/use-live"
+import { plainError } from "@/lib/library"
+import { rec, recorder } from "./fixtures"
+
+function actions(): CardActions {
+  return {
+    copyLink: vi.fn(),
+    reveal: vi.fn(),
+    process: vi.fn(),
+    upload: vi.fn(),
+    star: vi.fn(),
+    remove: vi.fn(),
+  }
+}
+
+describe("RecordingCard", () => {
+  it("shows the title, length, state and links to the recording", () => {
+    render(
+      <TooltipProvider>
+        <RecordingCard
+          recording={rec({
+            title: "Sprint demo",
+            duration: 412,
+            status: "failed",
+            error: "Processing failed.",
+          })}
+          actions={actions()}
+          canUpload
+        />
+      </TooltipProvider>
+    )
+    expect(screen.getByRole("link", { name: "Sprint demo" })).toHaveAttribute(
+      "href",
+      "/recordings/r1"
+    )
+    expect(screen.getByText("6:52")).toBeInTheDocument()
+    expect(screen.getByText("Failed")).toBeInTheDocument()
+    expect(screen.getByText("Processing failed.")).toBeInTheDocument()
+  })
+
+  it("offers only the actions that fit, and runs them", async () => {
+    const a = actions()
+    const r = rec({ shareLink: "https://x", links: { s3: "https://x" } })
+    render(
+      <TooltipProvider>
+        <RecordingCard recording={r} actions={a} canUpload />
+      </TooltipProvider>
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Copy link" }))
+    await userEvent.click(screen.getByRole("button", { name: "Upload again" }))
+    await userEvent.click(screen.getByRole("button", { name: "Delete…" }))
+    await userEvent.click(screen.getByRole("button", { name: "Star Demo" }))
+    expect(a.copyLink).toHaveBeenCalledWith(r)
+    expect(a.upload).toHaveBeenCalledWith(r)
+    expect(a.remove).toHaveBeenCalledWith(r)
+    expect(a.star).toHaveBeenCalledWith(r)
+  })
+
+  it("hides Finder and export for a cloud-only recording, and shows progress while busy", () => {
+    render(
+      <TooltipProvider>
+        <RecordingCard
+          recording={rec({
+            cloudOnly: true,
+            hasRaw: false,
+            hasFinal: false,
+            status: "downloading",
+            progress: 0.25,
+            media: {
+              final: null,
+              raw: null,
+              stream: "/s",
+              thumb: null,
+              log: null,
+            },
+          })}
+          actions={actions()}
+          canUpload
+        />
+      </TooltipProvider>
+    )
+    expect(screen.queryByRole("button", { name: "Show in Finder" })).toBeNull()
+    expect(screen.queryByRole("button", { name: /Export/ })).toBeNull()
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "25"
+    )
+  })
+})
+
+describe("StatusChip", () => {
+  it("says the percentage while busy", () => {
+    render(
+      <StatusChip recording={rec({ status: "uploading", progress: 0.42 })} />
+    )
+    expect(screen.getByText(/Uploading/)).toHaveTextContent("Uploading 42%")
+  })
+})
+
+describe("DeleteDialog", () => {
+  it("asks first, and passes on whether to delete the uploaded copies", async () => {
+    const onConfirm = vi.fn()
+    render(
+      <DeleteDialog
+        recording={rec({ title: "Talk", links: { drive: "https://d" } })}
+        open
+        onOpenChange={() => {}}
+        onConfirm={onConfirm}
+      />
+    )
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Delete “Talk”?")
+    await userEvent.click(screen.getByRole("checkbox"))
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete everywhere" })
+    )
+    expect(onConfirm).toHaveBeenCalledWith(true)
+  })
+
+  it("has no cloud choice for a recording that was never uploaded", async () => {
+    const onConfirm = vi.fn()
+    render(
+      <DeleteDialog
+        recording={rec()}
+        open
+        onOpenChange={() => {}}
+        onConfirm={onConfirm}
+      />
+    )
+    expect(screen.queryByRole("checkbox")).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }))
+    expect(onConfirm).toHaveBeenCalledWith(false)
+  })
+})
+
+describe("TrimEditor", () => {
+  function Harness({ onChange }: { onChange: (t: Trim) => void }) {
+    const [t, setT] = React.useState<Trim>({ start: 0, end: 60 })
+    return (
+      <TrimEditor
+        duration={60}
+        value={t}
+        src={null}
+        onChange={(next) => {
+          setT(next)
+          onChange(next)
+        }}
+      />
+    )
+  }
+
+  it("moves a handle with the keyboard and keeps them apart", () => {
+    const onChange = vi.fn()
+    render(<Harness onChange={onChange} />)
+    const start = screen.getByRole("slider", { name: "Trim start" })
+    const end = screen.getByRole("slider", { name: "Trim end" })
+    fireEvent.keyDown(start, { key: "ArrowRight", shiftKey: true })
+    expect(onChange).toHaveBeenLastCalledWith({ start: 1, end: 60 })
+    fireEvent.keyDown(end, { key: "PageDown" })
+    expect(onChange).toHaveBeenLastCalledWith({ start: 1, end: 50 })
+    fireEvent.keyDown(start, { key: "End" })
+    expect(onChange).toHaveBeenLastCalledWith({ start: 49.5, end: 50 })
+    expect(start).toHaveAttribute("aria-valuenow", "49.5")
+    expect(screen.getByText("0:00.5")).toBeInTheDocument()
+  })
+})
+
+describe("RecordingBar", () => {
+  it("is not there while idle", () => {
+    const { container } = render(<RecordingBar state={recorder()} mic={0} />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it("shows the timer, and Stop stops", async () => {
+    const f = vi.fn(
+      async () => new Response(JSON.stringify(recorder({ phase: "finishing" })))
+    )
+    setFetch(f)
+    render(
+      <RecordingBar
+        state={recorder({
+          phase: "recording",
+          elapsed: 247,
+          elapsedText: "04:07",
+        })}
+        mic={0.5}
+      />
+    )
+    expect(screen.getByLabelText("Elapsed 04:07")).toHaveTextContent("04:07")
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }))
+    expect(f).toHaveBeenCalledWith(
+      "/api/record/stop",
+      expect.objectContaining({ method: "POST" })
+    )
+  })
+
+  it("can cancel the countdown", () => {
+    render(
+      <RecordingBar
+        state={recorder({ phase: "countdown", countdown: 2 })}
+        mic={0}
+      />
+    )
+    expect(screen.getByText("Starting in 2…")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument()
+  })
+})
+
+describe("MicMeter", () => {
+  it("lights bars for the level", () => {
+    render(<MicMeter level={0.5} bars={10} />)
+    expect(screen.getByRole("meter")).toHaveAttribute("aria-valuenow", "50")
+  })
+})
+
+describe("plainError", () => {
+  it("keeps ffmpeg's words out and points to the fix for NaN", () => {
+    const t = plainError(
+      "Processing failed: the audio cleanup produced invalid audio (ffmpeg: [aac] Input contains (near) NaN/+-Inf)."
+    )
+    expect(t).not.toContain("[aac]")
+    expect(t).toContain("Retry without RNNoise")
+  })
+})
+
+// A fake EventSource: the test sends events through it.
+function fakeSource() {
+  const listeners = new Map<string, (e: Event) => void>()
+  const src = {
+    url: "",
+    onopen: null as EventSource["onopen"],
+    onerror: null as EventSource["onerror"],
+    addEventListener: (name: string, fn: (e: Event) => void) =>
+      listeners.set(name, fn),
+    close: vi.fn(),
+  }
+  const factory: SourceFactory = (url) => {
+    src.url = url
+    return src as unknown as ReturnType<SourceFactory>
+  }
+  const emit = (name: string, data: unknown) =>
+    act(() =>
+      listeners.get(name)?.(
+        new MessageEvent(name, { data: JSON.stringify(data) })
+      )
+    )
+  return { src, factory, emit }
+}
+
+describe("LiveProvider", () => {
+  it("follows the event stream and loads the library on hello", async () => {
+    setFetch(async (url: string) => {
+      if (url === "/api/library")
+        return new Response(
+          JSON.stringify({ items: [rec({ id: "a", title: "First" })] })
+        )
+      if (url === "/api/settings")
+        return new Response(JSON.stringify({ onboarded: true }))
+      return new Response("{}")
+    })
+    const { factory, emit, src } = fakeSource()
+    function Probe() {
+      const live = useLive()
+      return (
+        <div>
+          <span data-testid="conn">{live.connection}</span>
+          <span data-testid="phase">{live.recorder?.phase ?? "-"}</span>
+          <span data-testid="titles">
+            {live.items?.map((r) => `${r.title}:${r.progress}`).join(",") ??
+              "-"}
+          </span>
+        </div>
+      )
+    }
+    render(
+      <LiveProvider factory={factory}>
+        <Probe />
+      </LiveProvider>
+    )
+    expect(src.url).toBe("/api/events")
+    expect(screen.getByTestId("conn")).toHaveTextContent("connecting")
+    emit("hello", {
+      state: recorder({ phase: "recording" }),
+      permissions: {
+        screen: "granted",
+        microphone: "granted",
+        camera: "unknown",
+      },
+    })
+    expect(screen.getByTestId("conn")).toHaveTextContent("open")
+    expect(screen.getByTestId("phase")).toHaveTextContent("recording")
+    await waitFor(() =>
+      expect(screen.getByTestId("titles")).toHaveTextContent("First:0")
+    )
+    emit("progress", { id: "a", progress: 0.5 })
+    expect(screen.getByTestId("titles")).toHaveTextContent("First:0.5")
+    emit("removed", { id: "a" })
+    expect(screen.getByTestId("titles")).toHaveTextContent("")
+    act(() =>
+      src.onerror?.call(src as unknown as EventSource, new Event("error"))
+    )
+    expect(screen.getByTestId("conn")).toHaveTextContent("lost")
+  })
+})

@@ -1,0 +1,1068 @@
+// A mock of MacRec's local API (docs/api.md), for working on the web UI
+// without the app, like ferrybox's web/dev:
+//
+//	bun run mock        # this server, on 127.0.0.1:7399 (MOCK_PORT)
+//	bun run dev         # vite; starts this mock too unless MACREC_API is set
+//
+// Everything in the contract is here: SSE with a simulated recording
+// (countdown, elapsed time, mic level), processing and upload progress,
+// fixture recordings in every status (one failed, with a log), seekable
+// media (Range requests) from a small generated test video, and access.
+//
+// Access: open by default. MOCK_AUTH=1 asks for the session cookie like the
+// app; sign in with /auth?t=dev (or a token from GET /__mock/token).
+//
+// Dev hooks (not in the app):
+//	POST /__mock/reset                 back to the fixtures
+//	POST /__mock/scenario?name=<name>  default | first-run | empty
+//	GET  /__mock/token                 a one-time sign-in token
+//
+// State lives in memory until a reset or a restart. This folder is never
+// imported by src/, so it is not in the build.
+
+import { join } from "node:path"
+
+import type {
+  CaptureMode,
+  Destination,
+  EventMap,
+  EventName,
+  ExportProfile,
+  Permissions,
+  RecorderState,
+  Recording,
+  Storage,
+} from "../src/lib/api"
+import {
+  about,
+  defaultSettings,
+  failedLog,
+  ids,
+  media,
+  permissions as startPermissions,
+  recordings,
+  sources,
+  thumbOf,
+} from "./fixtures"
+
+const port = Number(Bun.env.MOCK_PORT ?? 7399)
+const auth = Bun.env.MOCK_AUTH === "1"
+const mediaDir = join(import.meta.dir, "media")
+const sample = join(mediaDir, "sample.mp4")
+const cookieName = "macrec_session"
+
+type Scenario = "default" | "first-run" | "empty"
+
+// ---- state
+
+type Client = {
+  id: number
+  send: (event: string, data: unknown) => void
+  micPreview: boolean
+  close: () => void
+}
+
+let state = fresh("default")
+const clients = new Map<number, Client>()
+let nextClient = 1
+const sessions = new Set<string>()
+const tokens = new Set<string>(["dev"])
+
+function fresh(scenario: Scenario) {
+  const settings = defaultSettings()
+  let items = recordings()
+  let perms: Permissions = startPermissions()
+  let ffmpeg = true
+  if (scenario === "first-run") {
+    settings.onboarded = false
+    settings.uploadDrive = false
+    settings.uploadS3 = false
+    settings.secrets = {
+      s3Secret: false,
+      driveClientSecret: false,
+      driveConnected: false,
+    }
+    perms = { screen: "unknown", microphone: "unknown", camera: "unknown" }
+    items = []
+    ffmpeg = true
+  }
+  if (scenario === "empty") items = []
+  return {
+    scenario,
+    settings,
+    items,
+    permissions: perms,
+    ffmpeg,
+    recorder: idle(),
+    // what a process call on the failed fixture does: fail once more with
+    // RNNoise, then pass without it
+    jobs: new Map<string, ReturnType<typeof setInterval>>(),
+  }
+}
+
+function idle(): RecorderState {
+  return {
+    phase: "idle",
+    countdown: null,
+    elapsed: 0,
+    elapsedText: "00:00",
+    lastError: null,
+    mic: { level: 0, warning: null },
+  }
+}
+
+// elapsedText is the menu bar's text: "04:07" or "1:04:07".
+export function elapsedText(seconds: number) {
+  const t = Math.floor(seconds)
+  const h = Math.floor(t / 3600)
+  const mm = String(Math.floor((t % 3600) / 60)).padStart(2, "0")
+  const ss = String(t % 60).padStart(2, "0")
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`
+}
+
+function broadcast<K extends EventName>(name: K, data: EventMap[K]) {
+  for (const c of clients.values()) c.send(name, data)
+}
+
+function find(id: string) {
+  return state.items.find((r) => r.id === id)
+}
+
+function change(r: Recording, patch: Partial<Recording>) {
+  Object.assign(r, patch)
+  broadcast("recording", r)
+  return r
+}
+
+// ---- the recorder
+
+let recTimer: ReturnType<typeof setInterval> | undefined
+let micTimer: ReturnType<typeof setInterval> | undefined
+let startedMode: CaptureMode = "display"
+
+function setRecorder(patch: Partial<RecorderState>) {
+  state.recorder = { ...state.recorder, ...patch }
+  broadcast("state", state.recorder)
+}
+
+// A voice: bursts of level with pauses.
+let micPhase = 0
+function micLevel() {
+  micPhase += 0.1
+  const speaking = Math.sin(micPhase * 0.7) > -0.2
+  const v = speaking
+    ? 0.35 +
+      0.35 * Math.abs(Math.sin(micPhase * 5.3)) * Math.random() +
+      0.1 * Math.random()
+    : 0.03 * Math.random()
+  return Math.min(1, Math.round(v * 100) / 100)
+}
+
+function ensureMicTimer() {
+  const want =
+    state.recorder.phase === "recording" ||
+    [...clients.values()].some((c) => c.micPreview)
+  if (want && !micTimer) {
+    micTimer = setInterval(() => {
+      const level = micLevel()
+      for (const c of clients.values())
+        if (c.micPreview || state.recorder.phase === "recording")
+          c.send("mic", { level })
+      if (state.recorder.phase === "recording") state.recorder.mic.level = level
+    }, 100)
+  } else if (!want && micTimer) {
+    clearInterval(micTimer)
+    micTimer = undefined
+  }
+}
+
+function startRecording(mode: CaptureMode) {
+  if (state.recorder.phase !== "idle")
+    throw new HttpError(
+      409,
+      "busy",
+      "A recording is already going on.",
+      "Stop it from the menu bar or the bar at the top first."
+    )
+  if (state.permissions.screen !== "granted")
+    throw new HttpError(
+      403,
+      "permission_missing",
+      "MacRec can't record the screen yet.",
+      "Allow Screen Recording in Settings › About, then try again."
+    )
+  startedMode = mode
+  let left = state.settings.countdown
+  const begin = () => {
+    setRecorder({
+      phase: "recording",
+      countdown: null,
+      elapsed: 0,
+      elapsedText: "00:00",
+      lastError: null,
+    })
+    ensureMicTimer()
+    recTimer = setInterval(() => {
+      if (state.recorder.phase !== "recording") return
+      const elapsed = state.recorder.elapsed + 1
+      setRecorder({ elapsed, elapsedText: elapsedText(elapsed) })
+    }, 1000)
+  }
+  if (left <= 0) {
+    begin()
+    return
+  }
+  setRecorder({ phase: "countdown", countdown: left })
+  recTimer = setInterval(() => {
+    left--
+    if (left > 0) setRecorder({ countdown: left })
+    else {
+      clearInterval(recTimer)
+      begin()
+    }
+  }, 1000)
+}
+
+function stopRecording() {
+  const { phase, elapsed } = state.recorder
+  if (phase === "countdown") return cancelCountdown()
+  if (phase !== "recording" && phase !== "paused") return
+  clearInterval(recTimer)
+  setRecorder({ phase: "finishing" })
+  ensureMicTimer()
+  setTimeout(() => {
+    const id = crypto.randomUUID()
+    const now = new Date()
+    const r: Recording = {
+      id,
+      createdAt: now.toISOString(),
+      title: `Recording ${now.toLocaleDateString("en-GB")} ${now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`,
+      duration: Math.max(1, elapsed),
+      status: "recorded",
+      progress: 0,
+      error: null,
+      note: null,
+      starred: false,
+      hasMic: state.settings.recordMic,
+      hasSystem: state.settings.recordSystemAudio,
+      hasFinal: false,
+      hasRaw: true,
+      cloudOnly: false,
+      sizeBytes: Math.max(1, elapsed) * 9_000_000,
+      trim: null,
+      links: {},
+      shareLink: null,
+      media: media(id, { raw: true }),
+    }
+    void startedMode
+    state.items.unshift(r)
+    broadcast("recording", r)
+    setRecorder(idle())
+    ensureMicTimer()
+    if (state.settings.autoProcess) process(r, {})
+  }, 1200)
+}
+
+function cancelCountdown() {
+  if (state.recorder.phase !== "countdown") return
+  clearInterval(recTimer)
+  setRecorder(idle())
+}
+
+// ---- jobs
+
+function runJob(
+  r: Recording,
+  status: Recording["status"],
+  seconds: number,
+  done: () => void
+) {
+  stopJob(r.id)
+  change(r, { status, progress: 0, error: null })
+  const steps = seconds * 4
+  let i = 0
+  const t = setInterval(() => {
+    i++
+    const progress = Math.min(1, i / steps)
+    r.progress = progress
+    broadcast("progress", { id: r.id, progress })
+    if (i >= steps) {
+      stopJob(r.id)
+      done()
+    }
+  }, 250)
+  state.jobs.set(r.id, t)
+}
+
+function stopJob(id: string) {
+  const t = state.jobs.get(id)
+  if (t) clearInterval(t)
+  state.jobs.delete(id)
+}
+
+function process(
+  r: Recording,
+  opts: { skipRnnoise?: boolean; profile?: ExportProfile }
+) {
+  if (!r.hasRaw)
+    throw new HttpError(
+      400,
+      "bad_request",
+      "There is no raw capture to process on this Mac.",
+      "Download it first."
+    )
+  const failsWithRnnoise = r.id === ids.failed && !opts.skipRnnoise
+  runJob(r, "processing", failsWithRnnoise ? 3 : 5, () => {
+    if (failsWithRnnoise) {
+      change(r, {
+        status: "failed",
+        progress: 0,
+        error:
+          "Processing failed: the audio cleanup produced invalid audio (ffmpeg: [aac] Input contains (near) NaN/+-Inf).",
+        media: { ...r.media, log: `/media/${r.id}/log` },
+      })
+      return
+    }
+    change(r, {
+      status: "processed",
+      progress: 1,
+      error: null,
+      hasFinal: true,
+      note: opts.skipRnnoise
+        ? "RNNoise skipped: it produced invalid audio."
+        : r.note,
+      sizeBytes: Math.round(r.duration * 120_000),
+      media: { ...r.media, final: `/media/${r.id}/final` },
+    })
+    if (
+      state.settings.autoUpload &&
+      (state.settings.uploadDrive || state.settings.uploadS3)
+    )
+      upload(r, undefined)
+  })
+}
+
+function upload(r: Recording, destinations: Destination[] | undefined) {
+  const on: Destination[] =
+    destinations ??
+    ([
+      state.settings.uploadS3 && "s3",
+      state.settings.uploadDrive && "drive",
+    ].filter(Boolean) as Destination[])
+  if (on.length === 0)
+    throw new HttpError(
+      400,
+      "not_configured",
+      "No upload destination is set up.",
+      "Turn on S3 or Google Drive in Settings › Uploads."
+    )
+  if (!r.hasFinal && !r.cloudOnly)
+    throw new HttpError(
+      400,
+      "bad_request",
+      "Export this recording before uploading it.",
+      null
+    )
+  runJob(r, "uploading", 4, () => {
+    const links = { ...r.links }
+    for (const d of on)
+      links[d] =
+        d === "s3"
+          ? `https://cdn.example.com/macrec/${r.id.slice(-6)}.mp4`
+          : `https://drive.google.com/file/d/1${r.id.replace(/-/g, "").slice(0, 24)}/view`
+    const from = state.settings.copyLinkFrom
+    change(r, {
+      status: "uploaded",
+      progress: 1,
+      links,
+      shareLink: (from && links[from]) ?? links.s3 ?? links.drive ?? null,
+    })
+  })
+}
+
+// Busy fixtures move on their own, so the library shows live progress.
+function tickFixtures() {
+  for (const r of state.items) {
+    if (state.jobs.has(r.id)) continue
+    if (
+      r.status !== "processing" &&
+      r.status !== "uploading" &&
+      r.status !== "downloading"
+    )
+      continue
+    const step = r.status === "downloading" ? 0.004 : 0.01
+    r.progress = Math.min(0.97, r.progress + step)
+    broadcast("progress", {
+      id: r.id,
+      progress: Math.round(r.progress * 1000) / 1000,
+    })
+  }
+}
+setInterval(tickFixtures, 500)
+
+// ---- HTTP
+
+class HttpError extends Error {
+  status: number
+  code: string
+  fix: string | null
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    fix: string | null = null
+  ) {
+    super(message)
+    this.status = status
+    this.code = code
+    this.fix = fix
+  }
+}
+
+function json(
+  data: unknown,
+  status = 200,
+  headers: Record<string, string> = {}
+) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json", ...headers },
+  })
+}
+
+function errorResponse(e: HttpError) {
+  return json(
+    { error: { code: e.code, message: e.message, fix: e.fix } },
+    e.status
+  )
+}
+
+async function body<T>(req: Request): Promise<T> {
+  const text = await req.text()
+  if (!text) return {} as T
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    throw new HttpError(400, "bad_request", "The body is not JSON.")
+  }
+}
+
+function signedIn(req: Request) {
+  if (!auth) return true
+  const cookie = req.headers.get("cookie") ?? ""
+  const m = new RegExp(`${cookieName}=([^;]+)`).exec(cookie)
+  return !!m && sessions.has(m[1])
+}
+
+function randomToken() {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+    "base64url"
+  )
+}
+
+// The settings PATCH accepts: the keys of Settings but secrets, with their types.
+const settingKinds: Record<
+  string,
+  "boolean" | "number" | "string" | "nullable-string" | string[]
+> = (() => {
+  const s = defaultSettings()
+  const out: Record<
+    string,
+    "boolean" | "number" | "string" | "nullable-string" | string[]
+  > = {}
+  for (const [k, v] of Object.entries(s)) {
+    if (k === "secrets") continue
+    out[k] =
+      typeof v === "boolean"
+        ? "boolean"
+        : typeof v === "number"
+          ? "number"
+          : "string"
+  }
+  out.micDeviceId = "nullable-string"
+  out.copyLinkFrom = ["drive", "s3", "null"]
+  out.captureMode = ["display", "window", "region"]
+  out.codec = ["hevc", "h264"]
+  out.outputScale = ["native", "p2160", "p1440", "p1080"]
+  out.exportProfile = ["share", "web", "archive"]
+  out.afterUpload = ["keep", "deleteRaw", "deleteLocal"]
+  return out
+})()
+
+function patchSettings(patch: Record<string, unknown>) {
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === "secrets") continue
+    const kind = settingKinds[k]
+    if (!kind)
+      throw new HttpError(
+        400,
+        "bad_request",
+        `There is no setting called ${k}.`
+      )
+    const ok = Array.isArray(kind)
+      ? kind.includes(v === null ? "null" : String(v))
+      : kind === "nullable-string"
+        ? v === null || typeof v === "string"
+        : typeof v === kind
+    if (!ok)
+      throw new HttpError(
+        400,
+        "bad_request",
+        `${k} can't be ${JSON.stringify(v)}.`
+      )
+    if (k === "fps" && v !== 30 && v !== 60)
+      throw new HttpError(400, "bad_request", "fps is 30 or 60.")
+    if (k === "countdown" && ((v as number) < 0 || (v as number) > 10))
+      throw new HttpError(400, "bad_request", "countdown is 0 to 10 seconds.")
+    if (k === "zoomLevel" && ((v as number) < 1.2 || (v as number) > 3))
+      throw new HttpError(400, "bad_request", "zoomLevel is 1.2 to 3.")
+  }
+  Object.assign(state.settings, patch)
+  broadcast("settings", state.settings)
+  return state.settings
+}
+
+function storage(): Storage {
+  const local = state.items.filter((r) => !r.cloudOnly)
+  const s = state.settings
+  return {
+    local: {
+      usedBytes: local.reduce((a, r) => a + r.sizeBytes, 0),
+      freeBytes: 182_400_000_000,
+      count: local.length,
+    },
+    drive: s.uploadDrive
+      ? {
+          usedBytes: 41_800_000_000,
+          limitBytes: 100_000_000_000,
+          appBytes: 2_460_000_000,
+          appCount: 14,
+        }
+      : null,
+    s3: s.uploadS3 ? { usedBytes: 6_120_000_000, count: 37 } : null,
+    errors: {},
+  }
+}
+
+// media serves a file with Range support, so <video> can seek.
+function serveFile(req: Request, path: string, type: string) {
+  const file = Bun.file(path)
+  const size = file.size
+  const range = req.headers.get("range")
+  const common = {
+    "Content-Type": type,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "no-cache",
+  }
+  if (!range)
+    return new Response(file, {
+      headers: { ...common, "Content-Length": String(size) },
+    })
+  const m = /^bytes=(\d*)-(\d*)$/.exec(range)
+  if (!m)
+    return new Response(null, {
+      status: 416,
+      headers: { "Content-Range": `bytes */${size}` },
+    })
+  let start = m[1] ? Number(m[1]) : NaN
+  let end = m[2] ? Number(m[2]) : size - 1
+  if (Number.isNaN(start)) {
+    start = Math.max(0, size - end)
+    end = size - 1
+  }
+  if (start >= size || start > end)
+    return new Response(null, {
+      status: 416,
+      headers: { "Content-Range": `bytes */${size}` },
+    })
+  end = Math.min(end, size - 1)
+  return new Response(file.slice(start, end + 1), {
+    status: 206,
+    headers: {
+      ...common,
+      "Content-Range": `bytes ${start}-${end}/${size}`,
+      "Content-Length": String(end - start + 1),
+    },
+  })
+}
+
+function events(req: Request, url: URL) {
+  const micPreview = url.searchParams.get("micPreview") === "1"
+  const id = nextClient++
+  const enc = new TextEncoder()
+  let ping: ReturnType<typeof setInterval>
+  const stream = new ReadableStream({
+    start(controller) {
+      const write = (s: string) => {
+        try {
+          controller.enqueue(enc.encode(s))
+        } catch {
+          drop()
+        }
+      }
+      const client: Client = {
+        id,
+        micPreview,
+        send: (event, data) =>
+          write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+        close: () => controller.close(),
+      }
+      clients.set(id, client)
+      write(`retry: 1500\n\n`)
+      client.send("hello", {
+        state: state.recorder,
+        permissions: state.permissions,
+      })
+      ping = setInterval(() => write(": ping\n\n"), 15_000)
+      ensureMicTimer()
+    },
+    cancel() {
+      drop()
+    },
+  })
+  const drop = () => {
+    clearInterval(ping)
+    clients.delete(id)
+    ensureMicTimer()
+  }
+  req.signal.addEventListener("abort", drop)
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    },
+  })
+}
+
+async function route(req: Request): Promise<Response> {
+  const url = new URL(req.url)
+  const path = url.pathname
+  const method = req.method
+
+  // ---- dev hooks
+  if (path === "/__mock/reset" && method === "POST")
+    return resetTo(state.scenario)
+  if (path === "/__mock/scenario" && method === "POST") {
+    const name = (url.searchParams.get("name") ?? "default") as Scenario
+    if (!["default", "first-run", "empty"].includes(name))
+      throw new HttpError(400, "bad_request", `No scenario ${name}.`)
+    return resetTo(name)
+  }
+  if (path === "/__mock/token") {
+    const t = randomToken()
+    tokens.add(t)
+    return json({ token: t, url: `/auth?t=${t}&next=/` })
+  }
+
+  // ---- access
+  if (path === "/auth") {
+    const t = url.searchParams.get("t") ?? ""
+    const next = url.searchParams.get("next") ?? "/"
+    if (!tokens.has(t))
+      return new Response(
+        "That sign-in link has expired. Open MacRec from the menu bar again.",
+        { status: 401 }
+      )
+    if (t !== "dev") tokens.delete(t)
+    const session = randomToken()
+    sessions.add(session)
+    const to = next.startsWith("/") && !next.startsWith("//") ? next : "/"
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: to,
+        "Set-Cookie": `${cookieName}=${session}; HttpOnly; SameSite=Strict; Path=/`,
+      },
+    })
+  }
+  if (!signedIn(req)) {
+    if (path.startsWith("/api/") || path.startsWith("/media/"))
+      throw new HttpError(
+        401,
+        "unauthorized",
+        "Open MacRec from the menu bar to sign in.",
+        null
+      )
+    return new Response(
+      "<!doctype html><p>Open MacRec from the menu bar to sign in.</p>",
+      { status: 401, headers: { "Content-Type": "text/html" } }
+    )
+  }
+
+  // ---- media
+  let m = /^\/media\/([^/]+)\/(final|raw|stream|thumb\.jpg|log)$/.exec(path)
+  if (m) {
+    const r = find(m[1])
+    if (!r) throw new HttpError(404, "not_found", "There is no such recording.")
+    switch (m[2]) {
+      case "final":
+        if (!r.hasFinal)
+          throw new HttpError(
+            404,
+            "not_found",
+            "This recording has no export yet."
+          )
+        return serveFile(req, sample, "video/mp4")
+      case "raw":
+        if (!r.hasRaw)
+          throw new HttpError(
+            404,
+            "not_found",
+            "The raw capture is not on this Mac."
+          )
+        return serveFile(req, sample, "video/mp4")
+      case "stream":
+        if (!r.cloudOnly)
+          throw new HttpError(
+            404,
+            "not_found",
+            "This recording is on this Mac."
+          )
+        return serveFile(req, sample, "video/mp4")
+      case "thumb.jpg":
+        if (!r.media.thumb)
+          throw new HttpError(
+            404,
+            "not_found",
+            "No thumbnail without a local file."
+          )
+        return serveFile(
+          req,
+          join(mediaDir, `thumb-${thumbOf(r.id)}.jpg`),
+          "image/jpeg"
+        )
+      case "log":
+        if (!r.media.log)
+          throw new HttpError(404, "not_found", "There is no processing log.")
+        return new Response(failedLog, {
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+        })
+    }
+  }
+
+  if (!path.startsWith("/api/"))
+    return new Response(
+      "The mock serves only /api, /media and /auth. Open the Vite dev server.",
+      { status: 404 }
+    )
+
+  // ---- API
+  if (path === "/api/events" && method === "GET") return events(req, url)
+  if (path === "/api/about" && method === "GET")
+    return json({
+      ...about(port),
+      ffmpeg: state.ffmpeg ? about(port).ffmpeg : null,
+    })
+  if (path === "/api/state" && method === "GET") return json(state.recorder)
+  m = /^\/api\/record\/(start|stop|pause|resume|cancel)$/.exec(path)
+  if (m && method === "POST") {
+    switch (m[1]) {
+      case "start": {
+        const b = await body<{ mode?: CaptureMode }>(req)
+        startRecording(b.mode ?? state.settings.captureMode)
+        break
+      }
+      case "stop":
+        stopRecording()
+        break
+      case "pause":
+        if (state.recorder.phase === "recording")
+          setRecorder({ phase: "paused" })
+        ensureMicTimer()
+        break
+      case "resume":
+        if (state.recorder.phase === "paused")
+          setRecorder({ phase: "recording" })
+        ensureMicTimer()
+        break
+      case "cancel":
+        cancelCountdown()
+        break
+    }
+    return json(state.recorder)
+  }
+  if (path === "/api/sources" && method === "GET") return json(sources())
+  if (path === "/api/permissions" && method === "GET")
+    return json(state.permissions)
+  m = /^\/api\/permissions\/(screen|microphone|camera)\/request$/.exec(path)
+  if (m && method === "POST") {
+    const kind = m[1] as keyof Permissions
+    const was = state.permissions[kind]
+    // macOS asks once; after a "no" only System Settings can change it.
+    const opened = was === "denied" || kind === "screen"
+    setTimeout(() => {
+      state.permissions = { ...state.permissions, [kind]: "granted" }
+      broadcast("permissions", state.permissions)
+    }, 1500)
+    return json({
+      permissions: state.permissions,
+      openedSystemSettings: opened,
+    })
+  }
+  if (path === "/api/settings") {
+    if (method === "GET") return json(state.settings)
+    if (method === "PATCH") return json(patchSettings(await body(req)))
+  }
+  if (path === "/api/secrets/s3" && method === "PUT") {
+    const b = await body<{ secret?: string }>(req)
+    if (typeof b.secret !== "string")
+      throw new HttpError(400, "bad_request", "secret is missing.")
+    state.settings.secrets.s3Secret = b.secret !== ""
+    broadcast("settings", state.settings)
+    return json({ s3Secret: state.settings.secrets.s3Secret })
+  }
+  if (path === "/api/secrets/drive" && method === "PUT") {
+    const b = await body<{ clientSecret?: string }>(req)
+    if (typeof b.clientSecret !== "string")
+      throw new HttpError(400, "bad_request", "clientSecret is missing.")
+    state.settings.secrets.driveClientSecret = b.clientSecret !== ""
+    broadcast("settings", state.settings)
+    return json({ driveClientSecret: state.settings.secrets.driveClientSecret })
+  }
+  if (path === "/api/drive/connect" && method === "POST") {
+    if (
+      !state.settings.driveClientId ||
+      !state.settings.secrets.driveClientSecret
+    )
+      throw new HttpError(
+        400,
+        "not_configured",
+        "Google Drive needs an OAuth client ID and secret first.",
+        "Fill them in above, then connect."
+      )
+    setTimeout(() => {
+      state.settings.secrets.driveConnected = true
+      broadcast("settings", state.settings)
+    }, 2000)
+    return json({ started: true })
+  }
+  if (path === "/api/drive/disconnect" && method === "POST") {
+    state.settings.secrets.driveConnected = false
+    broadcast("settings", state.settings)
+    return json(state.settings)
+  }
+  m = /^\/api\/test\/(s3|drive)$/.exec(path)
+  if (m && method === "POST") {
+    await Bun.sleep(700)
+    const s = state.settings
+    if (m[1] === "s3") {
+      if (!s.s3Bucket || !s.s3AccessKey || !s.secrets.s3Secret)
+        return json({
+          ok: false,
+          message: "Fill in the bucket, access key and secret first.",
+        })
+      return json({
+        ok: true,
+        message: `Connected to ${s.s3Bucket}: wrote and deleted a test file.`,
+      })
+    }
+    if (!s.secrets.driveConnected)
+      return json({ ok: false, message: "Not signed in to Google Drive." })
+    return json({
+      ok: true,
+      message: "Connected to Google Drive as you@example.com.",
+    })
+  }
+  if (path === "/api/storage" && method === "GET") return json(storage())
+  m = /^\/api\/folders\/(recordings|support)\/(reveal|choose)$/.exec(path)
+  if (m && method === "POST") {
+    if (m[2] === "reveal") return json({ ok: true })
+    if (m[1] !== "recordings")
+      throw new HttpError(
+        404,
+        "not_found",
+        "Only the recordings folder can be chosen."
+      )
+    await Bun.sleep(400)
+    const p = "/Users/you/Movies/Screen recordings"
+    patchSettings({ recordingsFolder: p })
+    return json({ path: p })
+  }
+  if (path === "/api/library" && method === "GET")
+    return json({ items: state.items })
+  m = /^\/api\/library\/([^/]+)$/.exec(path)
+  if (m) {
+    const r = find(m[1])
+    if (!r) throw new HttpError(404, "not_found", "There is no such recording.")
+    if (method === "GET") return json(r)
+    if (method === "PATCH") {
+      const b = await body<{
+        title?: string
+        starred?: boolean
+        trim?: { start: number; end: number } | null
+      }>(req)
+      if (
+        b.title !== undefined &&
+        (typeof b.title !== "string" || !b.title.trim())
+      )
+        throw new HttpError(400, "bad_request", "A title can't be empty.")
+      if (b.trim && !(b.trim.start >= 0 && b.trim.end > b.trim.start))
+        throw new HttpError(
+          400,
+          "bad_request",
+          "The trim's end must come after its start."
+        )
+      const patch: Partial<Recording> = {}
+      if (b.title !== undefined) patch.title = b.title.trim()
+      if (b.starred !== undefined) patch.starred = b.starred
+      if (b.trim !== undefined) patch.trim = b.trim
+      return json(change(r, patch))
+    }
+    if (method === "DELETE") {
+      stopJob(r.id)
+      state.items = state.items.filter((x) => x.id !== r.id)
+      broadcast("removed", { id: r.id })
+      return new Response(null, { status: 204 })
+    }
+  }
+  m =
+    /^\/api\/library\/([^/]+)\/(process|upload|download|cancel|reveal|copy-link|delete-cloud)$/.exec(
+      path
+    )
+  if (m && method === "POST") {
+    const r = find(m[1])
+    if (!r) throw new HttpError(404, "not_found", "There is no such recording.")
+    const busy =
+      state.jobs.has(r.id) ||
+      ["processing", "uploading", "downloading"].includes(r.status)
+    switch (m[2]) {
+      case "process": {
+        if (busy)
+          throw new HttpError(
+            409,
+            "busy",
+            "This recording is already being worked on.",
+            "Wait for it, or cancel it first."
+          )
+        const b = await body<{
+          skipRnnoise?: boolean
+          profile?: ExportProfile
+        }>(req)
+        process(r, b)
+        break
+      }
+      case "upload": {
+        if (busy)
+          throw new HttpError(
+            409,
+            "busy",
+            "This recording is already being worked on.",
+            "Wait for it, or cancel it first."
+          )
+        const b = await body<{ destinations?: Destination[] }>(req)
+        upload(r, b.destinations)
+        break
+      }
+      case "download":
+        if (!r.cloudOnly)
+          throw new HttpError(
+            400,
+            "bad_request",
+            "This recording is already on this Mac."
+          )
+        runJob(r, "downloading", 5, () =>
+          change(r, {
+            status: "uploaded",
+            cloudOnly: false,
+            hasFinal: true,
+            sizeBytes: Math.round(r.duration * 120_000),
+            media: media(r.id, { final: true }),
+          })
+        )
+        break
+      case "cancel":
+        stopJob(r.id)
+        change(r, {
+          status: r.hasFinal
+            ? Object.keys(r.links).length
+              ? "uploaded"
+              : "processed"
+            : r.cloudOnly
+              ? "uploaded"
+              : "recorded",
+          progress: 0,
+        })
+        break
+      case "reveal":
+        if (r.cloudOnly)
+          throw new HttpError(
+            400,
+            "bad_request",
+            "This recording has no files on this Mac.",
+            "Download it first."
+          )
+        break
+      case "copy-link":
+        if (!r.shareLink)
+          throw new HttpError(
+            400,
+            "bad_request",
+            "This recording has no link yet.",
+            "Upload it first."
+          )
+        break
+      case "delete-cloud":
+        if (r.cloudOnly)
+          throw new HttpError(
+            400,
+            "bad_request",
+            "This is the only copy. Delete the recording instead."
+          )
+        change(r, {
+          links: {},
+          shareLink: null,
+          status: r.hasFinal ? "processed" : "recorded",
+        })
+        break
+    }
+    return json(r)
+  }
+  throw new HttpError(404, "not_found", `No route ${method} ${path}.`)
+}
+
+function resetTo(name: Scenario) {
+  for (const t of state.jobs.values()) clearInterval(t)
+  clearInterval(recTimer)
+  state = fresh(name)
+  ensureMicTimer()
+  broadcast("hello", { state: state.recorder, permissions: state.permissions })
+  broadcast("settings", state.settings)
+  return json({ scenario: name })
+}
+
+// Permissions are checked every 2 s while a client is connected (the app
+// does the same); here they change only by request.
+
+try {
+  Bun.serve({
+    port,
+    hostname: "127.0.0.1",
+    idleTimeout: 0,
+    async fetch(req) {
+      try {
+        return await route(req)
+      } catch (e) {
+        if (e instanceof HttpError) return errorResponse(e)
+        console.error(e)
+        return errorResponse(
+          new HttpError(
+            500,
+            "internal",
+            e instanceof Error ? e.message : String(e)
+          )
+        )
+      }
+    },
+  })
+  console.log(
+    `MacRec mock API on http://127.0.0.1:${port}${auth ? ` (sign in: /auth?t=dev)` : ""}`
+  )
+} catch (e) {
+  if ((e as { code?: string }).code === "EADDRINUSE") {
+    console.log(
+      `MacRec mock: port ${port} is taken; using the mock that is already running there.`
+    )
+  } else throw e
+}

@@ -7,7 +7,8 @@
 #   .signing-identity         otherwise, the identity named on its first line (gitignored, per Mac)
 #   neither                   ad hoc, with a note
 # VERSION=1.2.3 stamps CFBundleShortVersionString, UNIVERSAL=1 builds arm64 + x86_64
-# (scripts/release.sh sets both).
+# (scripts/release.sh sets both). The web UI (web/) is built with bun and goes into
+# Contents/Resources/web, where the app's server serves it (docs/api.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -25,6 +26,14 @@ elif [ "$ID" != "-" ] && ! security find-identity -p codesigning 2>/dev/null | g
   exit 1
 fi
 
+# The web UI first: it fails faster than the Swift build.
+if ! command -v bun >/dev/null 2>&1; then
+  echo "error: bun is not installed; it builds the web UI in web/." >&2
+  echo "       Install it with: brew install oven-sh/bun/bun" >&2
+  exit 1
+fi
+(cd web && bun install --frozen-lockfile && bun run build)
+
 ARCH_FLAGS=()
 [ -n "${UNIVERSAL:-}" ] && ARCH_FLAGS=(--arch arm64 --arch x86_64)
 swift build -c release ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"}
@@ -39,6 +48,7 @@ if [ -n "${VERSION:-}" ]; then
 fi
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 cp Resources/rnnoise/*.rnnn "$APP/Contents/Resources/"   # default denoise model (README, "Credits")
+cp -R web/dist "$APP/Contents/Resources/web"              # the web UI the app serves
 codesign --force --deep --sign "$ID" --entitlements Resources/MacRec.entitlements "$APP"
 if [ "$ID" = "-" ]; then echo "Built $APP (ad hoc signed)"; else echo "Built $APP (signed by \"$ID\")"; fi
 [ "${1:-}" = "--run" ] && open "$APP"

@@ -33,16 +33,17 @@ elif [ -n "$publish" ]; then
 fi
 
 VERSION="$v" UNIVERSAL=1 scripts/build.sh
-if codesign -dv build/MacRec.app 2>&1 | grep -q "Signature=adhoc" && [ -z "${ALLOW_ADHOC:-}" ]; then
+sig=$(codesign -dv build/MacRec.app 2>&1)
+if [[ $sig == *"Signature=adhoc"* ]] && [ -z "${ALLOW_ADHOC:-}" ]; then
   echo "refusing to release an ad hoc build: users would re-grant permissions after every update." >&2
-  echo "Import the \"Paired Local Signing\" certificate, set SIGN_ID, or set ALLOW_ADHOC=1." >&2
+  echo "Name the release certificate in .signing-identity or SIGN_ID (README, \"Signing\"), or set ALLOW_ADHOC=1." >&2
   exit 1
 fi
 
 mkdir -p dist
 zip="dist/MacRec-$v.zip"
 rm -f "$zip" "$zip.sha256"
-ditto -c -k --sequesterRsrc --keepParent build/MacRec.app "$zip"
+ditto -c -k --norsrc --noextattr --noqtn --noacl --keepParent build/MacRec.app "$zip"
 (cd dist && shasum -a 256 "MacRec-$v.zip" > "MacRec-$v.zip.sha256")
 sha=$(cut -d' ' -f1 "$zip.sha256")
 scripts/update-cask.sh "$v" "$sha" dist/macrec.rb

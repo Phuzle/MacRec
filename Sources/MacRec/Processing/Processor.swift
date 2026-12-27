@@ -35,8 +35,10 @@ struct Processor {
             var f = ["aresample=48000"]
             if s.cleanAudio {
                 f += ["highpass=f=80", "adeclick"]
-                if !s.rnnoiseModelPath.isEmpty, FileManager.default.fileExists(atPath: s.rnnoiseModelPath) {
-                    f.append("arnndn=m='\(s.rnnoiseModelPath)'")
+                // A model path set in Settings wins; otherwise use the one bundled in the app (Resources/rnnoise).
+                let model = s.rnnoiseModelPath.isEmpty ? Bundle.main.path(forResource: "sh", ofType: "rnnn") : s.rnnoiseModelPath
+                if let model, FileManager.default.fileExists(atPath: model) {
+                    f.append("arnndn=m='\(model)'")
                 }
                 f += ["afftdn=nr=14:nf=-45:tn=1",       // spectral denoise, tracks noise floor
                       "agate=threshold=0.012:ratio=2:attack=5:release=250", // soften between-speech hiss

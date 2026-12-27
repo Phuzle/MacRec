@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>dev.phuzle.MacRec</string>
+    <key>CFBundleName</key><string>MacRec</string>
+    <key>CFBundleDisplayName</key><string>MacRec</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleExecutable</key><string>MacRec</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>MacRec records your voice alongside the screen.</string>
+    <key>NSCameraUsageDescription</key><string>MacRec shows your camera as a floating bubble in recordings.</string>
+    <key>NSScreenCaptureUsageDescription</key><string>MacRec records your screen and system audio.</string>
+</dict>
+</plist>

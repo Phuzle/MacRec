@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>MacRec settings</title>
+<style>body{font:14px -apple-system,system-ui;max-width:520px;margin:30px auto;padding:0 20px}label{display:block;margin:10px 0 2px;font-weight:600}input{width:100%;padding:7px;box-sizing:border-box}button{margin-top:16px;padding:9px 18px}</style>
+<h2>S3-compatible upload</h2>
+<label>Endpoint (blank = AWS)</label><input id="endpoint" placeholder="https://&lt;account&gt;.r2.cloudflarestorage.com">
+<label>Region</label><input id="region"><label>Bucket</label><input id="bucket"><label>Key prefix</label><input id="prefix">
+<label>Access key ID</label><input id="accessKey"><label>Secret access key</label><input id="secret" type="password">
+<label>Public base URL (optional)</label><input id="publicBase">
+<label><input type="checkbox" id="pathStyle" style="width:auto"> Path-style URLs</label>
+<button id="save">Save</button> <span id="ok"></span>
+<p style="color:#666;font-size:12px">The bucket's CORS policy must allow PUT, POST, DELETE from <code>chrome-extension://&lt;this extension id&gt;</code> and expose the <code>ETag</code> header. Credentials are stored in local Chrome extension storage (not synced) — use a narrowly scoped key.</p>
+<script type="module">
+const ids=['endpoint','region','bucket','prefix','accessKey','secret','publicBase'];
+const d=await chrome.storage.local.get({endpoint:'',region:'us-east-1',bucket:'',prefix:'macrec/',accessKey:'',secret:'',publicBase:'',pathStyle:true});
+ids.forEach(i=>document.getElementById(i).value=d[i]); document.getElementById('pathStyle').checked=d.pathStyle;
+document.getElementById('save').onclick=async()=>{const o={pathStyle:document.getElementById('pathStyle').checked};ids.forEach(i=>o[i]=document.getElementById(i).value.trim());await chrome.storage.local.set(o);document.getElementById('ok').textContent='Saved ✓'};
+</script>

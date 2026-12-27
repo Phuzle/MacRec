@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>MacRec Recorder</title>
+<style>
+  body{font:14px -apple-system,system-ui;max-width:640px;margin:40px auto;padding:0 20px;color:#111}
+  h1{font-size:22px} .row{display:flex;gap:10px;align-items:center;margin:10px 0}
+  button{padding:10px 18px;border:0;border-radius:8px;font-weight:600;cursor:pointer;font-size:14px}
+  #start{background:#e5342b;color:#fff} #stop{background:#222;color:#fff} button:disabled{opacity:.4}
+  #time{font:600 28px ui-monospace,monospace} #log{white-space:pre-wrap;color:#555;font-size:12px;margin-top:14px}
+  progress{width:100%} video{width:100%;border-radius:10px;background:#000;margin-top:12px}
+</style>
+<h1>MacRec for Chrome</h1>
+<div class="row"><label><input type="checkbox" id="mic" checked> Microphone</label>
+<label><input type="checkbox" id="clean" checked> Browser noise suppression + echo cancel</label></div>
+<div class="row"><label><input type="checkbox" id="upload"> Upload to S3 when done</label>
+<label><input type="checkbox" id="dl" checked> Save to Downloads</label></div>
+<div class="row"><button id="start">Start recording</button><button id="stop" disabled>Stop</button><span id="time">00:00</span></div>
+<progress id="prog" value="0" max="1" hidden></progress>
+<video id="preview" controls hidden></video>
+<div id="log"></div>
+<script type="module" src="recorder.js"></script>

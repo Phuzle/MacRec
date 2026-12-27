@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "MacRec for Chrome",
+  "version": "0.1.0",
+  "description": "Record a tab, window or screen with mic mixing and browser-side noise suppression. Optional upload to S3-compatible storage.",
+  "action": { "default_title": "MacRec", "default_popup": "popup.html" },
+  "options_page": "options.html",
+  "permissions": ["storage", "downloads"],
+  "host_permissions": ["https://*/*", "http://localhost/*"],
+  "minimum_chrome_version": "120"
+}

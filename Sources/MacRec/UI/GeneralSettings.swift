@@ -3,8 +3,6 @@ import AVFoundation
 import ServiceManagement
 import UserNotifications
 
-enum Perm: String { case granted = "Granted", denied = "Denied", unknown = "Not asked" }
-
 @MainActor
 struct GeneralSettings: View {
     @EnvironmentObject var store: SettingsStore
@@ -12,17 +10,14 @@ struct GeneralSettings: View {
     @State private var mic = Perm.unknown
     @State private var cam = Perm.unknown
     @State private var folderText = Paths.recordingsDisplay
-    @State private var loginEnabled = SMAppService.mainApp.status == .enabled
+    @State private var loginEnabled = LoginItem.isEnabled
 
     var body: some View {
         Form {
             Section("Permissions") {
-                row("Screen & system audio recording", screen) {
-                    if screen == .unknown { UserDefaults.standard.set(true, forKey: "macrec.askedScreen"); CGRequestScreenCaptureAccess() }
-                    open("Privacy_ScreenCapture")
-                }
-                row("Microphone", mic) { Task { _ = await AVCaptureDevice.requestAccess(for: .audio); refresh() }; if mic == .denied { open("Privacy_Microphone") } }
-                row("Camera (for the bubble)", cam) { Task { _ = await AVCaptureDevice.requestAccess(for: .video); refresh() }; if cam == .denied { open("Privacy_Camera") } }
+                row("Screen & system audio recording", screen) { Task { await Permissions.request(.screen); refresh() } }
+                row("Microphone", mic) { Task { await Permissions.request(.microphone); refresh() } }
+                row("Camera (for the bubble)", cam) { Task { await Permissions.request(.camera); refresh() } }
                 Text("After granting Screen Recording, quit and reopen MacRec once.").font(.caption).foregroundStyle(.secondary)
             }
             Section("App") {
@@ -32,8 +27,8 @@ struct GeneralSettings: View {
                 LabeledContent("Recordings folder") { Text(folderText).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary) }
                 HStack {
                     Button("Choose…") { chooseFolder() }
-                    if UserDefaults.standard.string(forKey: Paths.folderKey) != nil { Button("Use default") { UserDefaults.standard.removeObject(forKey: Paths.folderKey); folderText = Paths.recordingsDisplay } }
-                    Button("Reveal in Finder") { NSWorkspace.shared.open(Paths.recordings) }
+                    if Paths.hasCustomRecordings { Button("Use default") { try? Paths.setRecordings(nil); folderText = Paths.recordingsDisplay } }
+                    Button("Reveal in Finder") { FolderActions.reveal(Paths.recordings) }
                 }
                 Text("Applies to new recordings. Existing ones stay where they are.").font(.caption).foregroundStyle(.secondary)
             }
@@ -44,10 +39,7 @@ struct GeneralSettings: View {
     }
 
     private func chooseFolder() {
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true; p.prompt = "Use this folder"
-        p.directoryURL = Paths.recordings
-        if p.runModal() == .OK, let u = p.url { UserDefaults.standard.set(u.path, forKey: Paths.folderKey); folderText = Paths.recordingsDisplay }
+        Task { _ = try? await FolderActions.chooseRecordings(); folderText = Paths.recordingsDisplay }
     }
 
     private func row(_ title: String, _ p: Perm, action: @escaping () -> Void) -> some View {
@@ -58,17 +50,14 @@ struct GeneralSettings: View {
             if p != .granted { Button(p == .denied ? "Open Settings" : "Allow", action: action) }
         }
     }
-    private func open(_ pane: String) { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!) }
-
     private func refresh() {
-        screen = ScreenPermission.granted ? .granted : (UserDefaults.standard.bool(forKey: "macrec.askedScreen") ? .denied : .unknown)
-        func m(_ s: AVAuthorizationStatus) -> Perm { s == .authorized ? .granted : (s == .notDetermined ? .unknown : .denied) }
-        mic = m(AVCaptureDevice.authorizationStatus(for: .audio)); cam = m(AVCaptureDevice.authorizationStatus(for: .video))
-        loginEnabled = SMAppService.mainApp.status == .enabled
+        let p = Permissions.current
+        screen = p.screen; mic = p.microphone; cam = p.camera
+        loginEnabled = LoginItem.isEnabled
     }
     private func setLogin(_ on: Bool) {
-        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } } catch {}
-        loginEnabled = SMAppService.mainApp.status == .enabled
+        try? LoginItem.set(on)
+        loginEnabled = LoginItem.isEnabled
     }
 }
 

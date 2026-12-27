@@ -18,25 +18,24 @@ final class StorageStats: ObservableObject {
         guard !loading else { return }
         loading = true
         let s = SettingsStore.shared.s
-        localUsed = Library.shared.items.reduce(0) { $0 + $1.sizeBytes }
-        if let v = try? Paths.recordings.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage { localFree = v }
+        let l = StorageReport.local()
+        localUsed = l.usedBytes; localFree = l.freeBytes
         if !s.driveOn { drive = nil }
         if !s.s3On { s3 = nil }
         Task {
             defer { loading = false; updated = Date() }
             if s.s3On {
                 do {
-                    let u = try await (Pipeline.shared.makeUploader(.s3) as! S3Client).usage(prefix: s.s3Prefix)
-                    s3 = Remote(text: Self.fmt(u.bytes), fraction: nil, detail: "\(u.count) file\(u.count == 1 ? "" : "s")")
+                    let u = try await StorageReport.s3()
+                    s3 = Remote(text: Self.fmt(u.usedBytes), fraction: nil, detail: "\(u.count) file\(u.count == 1 ? "" : "s")")
                 } catch { s3 = Remote(text: error.localizedDescription, fraction: nil, error: true) }
             }
             if s.driveOn {
                 do {
-                    guard let d = try Pipeline.shared.makeUploader(.drive) as? DriveClient else { return }
-                    let u = try await d.usage()
-                    let of = u.limit.map { " of \(Self.fmt($0))" } ?? ""
-                    drive = Remote(text: Self.fmt(u.appBytes), fraction: u.limit.map { $0 > 0 ? Double(u.used) / Double($0) : 0 },
-                                   detail: "\(u.appCount) file\(u.appCount == 1 ? "" : "s") · account \(Self.fmt(u.used))\(of) used")
+                    let u = try await StorageReport.drive()
+                    let of = u.limitBytes.map { " of \(Self.fmt($0))" } ?? ""
+                    drive = Remote(text: Self.fmt(u.appBytes), fraction: u.limitBytes.map { $0 > 0 ? Double(u.usedBytes) / Double($0) : 0 },
+                                   detail: "\(u.appCount) file\(u.appCount == 1 ? "" : "s") · account \(Self.fmt(u.usedBytes))\(of) used")
                 } catch { drive = Remote(text: error.localizedDescription, fraction: nil, error: true) }
             }
         }

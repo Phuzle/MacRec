@@ -15,7 +15,6 @@ struct RecordingRow: View {
     @State private var streamTo: StreamItem?
     @State private var streamError: String?
 
-    var logURL: URL { rec.dir.appendingPathComponent("process.log") }
     var busy: Bool { rec.status == .processing || rec.status == .uploading || rec.status == .downloading }
 
     private func stream() {
@@ -115,12 +114,12 @@ struct RecordingRow: View {
                     } else {
                         Button("Cancel") { Pipeline.shared.cancel(rec.id) }
                     }
-                    if rec.status == .failed, FileManager.default.fileExists(atPath: logURL.path) {
-                        Button("Show log") { NSWorkspace.shared.open(logURL) }.help("Open the whole ffmpeg log (process.log)")
+                    if rec.status == .failed, FileManager.default.fileExists(atPath: rec.logURL.path) {
+                        Button("Show log") { NSWorkspace.shared.open(rec.logURL) }.help("Open the whole ffmpeg log (process.log)")
                     }
-                    if let link = rec.shareLink {
+                    if rec.shareLink != nil {
                         Button(copied ? "Copied ✓" : "Copy link") {
-                            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(link, forType: .string)
+                            _ = try? RecordingActions.copyLink(rec.id)
                             copied = true; DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                         }
                     }
@@ -129,7 +128,7 @@ struct RecordingRow: View {
                         Button { Pipeline.shared.deleteFromCloud(rec.id) } label: { Image(systemName: "icloud.slash") }.help("Delete from cloud…")
                     }
                     if rec.localDeleted != true {
-                        Button { NSWorkspace.shared.activateFileViewerSelecting([rec.bestURL]) } label: { Image(systemName: "folder") }.help("Reveal in Finder")
+                        Button { try? RecordingActions.reveal(rec.id) } label: { Image(systemName: "folder") }.help("Reveal in Finder")
                     }
                     Button(role: .destructive) { Pipeline.shared.deleteRecording(rec.id) } label: { Image(systemName: "trash") }
                         .help(rec.localDeleted == true ? "Remove from Library (the cloud copy stays)" : "Move to Trash")

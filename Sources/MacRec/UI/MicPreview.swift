@@ -1,16 +1,21 @@
 import AVFoundation
+import AudioToolbox
 import SwiftUI
 
-/// Listens to the default mic just to draw a level bar (nothing is recorded or stored).
+/// Listens to a mic (the default one unless `deviceUID` names another) just to draw a level bar.
+/// Nothing is recorded or stored. Used by onboarding and by the API's `?micPreview=1` events.
 @MainActor
 final class MicPreview: ObservableObject {
     @Published var level: Float = 0
     private var engine: AVAudioEngine?
 
-    func start() {
+    func start(deviceUID: String? = nil) {
         guard engine == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
         let e = AVAudioEngine()
         let input = e.inputNode
+        if let uid = deviceUID, var dev = Devices.audioDeviceID(forUID: uid), let unit = input.audioUnit {
+            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &dev, UInt32(MemoryLayout<AudioDeviceID>.size))
+        }
         let fmt = input.outputFormat(forBus: 0)
         guard fmt.sampleRate > 0 else { return }
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in

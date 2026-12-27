@@ -22,7 +22,7 @@ struct TrimSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button("Apply & Re-export") {
-                    Library.shared.update(rec.id) { $0.trimStart = start > 0.05 ? start : nil; $0.trimEnd = end < rec.duration - 0.05 ? end : nil }
+                    Library.shared.setTrim(rec.id, start: start, end: end)
                     Pipeline.shared.process(rec.id); dismiss()
                 }.buttonStyle(.borderedProminent)
             }

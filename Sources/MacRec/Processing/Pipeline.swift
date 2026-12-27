@@ -364,8 +364,20 @@ final class Pipeline: ObservableObject {
 
     /// Drive has no public stream URL: the server proxies it with a short-lived bearer token.
     func driveStream(for rec: Recording) async throws -> (url: URL, headers: [String: String]) {
-        guard let id = rec.remoteKeys?["drive"], let d = try makeUploader(.drive) as? DriveClient else { throw UploadError.config("No Drive copy recorded for this item") }
-        return try await d.streamTarget(id: id)
+        guard let id = rec.remoteKeys?["drive"] else { throw UploadError.config("No Drive copy recorded for this item") }
+        return try await streamingDriveClient().streamTarget(id: id)
+    }
+
+    /// One Drive client for streaming while the sign-in stays the same, so its access token is reused: a seek is a
+    /// new Range request, and each used to refresh the token with Google first.
+    private var driveStreamClient: (key: String, client: DriveClient)?
+    private func streamingDriveClient() throws -> DriveClient {
+        let s = store.s, sec = store.secrets
+        let key = [s.driveClientID, sec.driveClientSecret, sec.driveRefreshToken].joined(separator: "\u{0}")
+        if let c = driveStreamClient, c.key == key { return c.client }
+        guard let d = try makeUploader(.drive) as? DriveClient else { throw UploadError.config("Sign in to Google Drive in Settings") }
+        driveStreamClient = (key, d)
+        return d
     }
 
     static func objectName(_ r: Recording, prefix: String) -> String {

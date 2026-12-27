@@ -23,7 +23,10 @@ enum RemoteProxy {
         if out[.contentType] == nil || out[.contentType] == "application/octet-stream" { out[.contentType] = "video/mp4" }
         let body = ResponseBody { writer in
             do {
-                for try await d in chunks { try await writer.write(ByteBuffer(data: d)) }
+                for try await d in chunks {
+                    try await writer.write(ByteBuffer(data: d))
+                    fetch.consumed(d.count)   // lets the download go on once the browser has taken enough
+                }
                 try await writer.finish(nil)
             } catch {
                 fetch.cancel()
@@ -34,30 +37,48 @@ enum RemoteProxy {
     }
 }
 
-/// URLSession data delegate that hands the body over as it arrives instead of buffering it all.
+/// URLSession data delegate that hands the body over as it arrives instead of buffering it all. The download
+/// pauses while more than `highWater` bytes wait for the browser and goes on below `lowWater`, so a `<video>` that
+/// asks for `bytes=0-` and reads a few MB doesn't pull a multi-GB file into memory.
 final class StreamingFetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    static let highWater = 8 << 20
+    static let lowWater = 2 << 20
+
+    // All guarded by `lock`.
     private var headCont: CheckedContinuation<HTTPURLResponse, Error>?
     private var dataCont: AsyncThrowingStream<Data, Error>.Continuation?
     private var session: URLSession?
     private var task: URLSessionDataTask?
+    private var buffered = 0
+    private var paused = false
     private let lock = NSLock()
 
     func start(_ req: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
         let (stream, cont) = AsyncThrowingStream<Data, Error>.makeStream(bufferingPolicy: .unbounded)
-        dataCont = cont
+        lock.withLock { dataCont = cont }
         cont.onTermination = { [weak self] t in if case .cancelled = t { self?.cancel() } }
         let head = try await withCheckedThrowingContinuation { (c: CheckedContinuation<HTTPURLResponse, Error>) in
-            lock.withLock { headCont = c }
             let s = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
-            session = s
             let t = s.dataTask(with: req)
-            task = t
+            lock.withLock { headCont = c; session = s; task = t }
             t.resume()
         }
         return (head, stream)
     }
 
-    func cancel() { task?.cancel(); session?.invalidateAndCancel() }
+    func cancel() {
+        let (t, s) = lock.withLock { (task, session) }
+        t?.cancel(); s?.invalidateAndCancel()
+    }
+
+    /// The reader passed `n` bytes on; resumes a paused download once little is waiting.
+    func consumed(_ n: Int) {
+        lock.withLock {
+            buffered -= n
+            // suspend/resume are made under the lock, so they can't cross with the delegate's decision.
+            if paused, buffered < Self.lowWater { paused = false; task?.resume() }
+        }
+    }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
@@ -67,13 +88,20 @@ final class StreamingFetch: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        dataCont?.yield(data)
+        let cont = lock.withLock { () -> AsyncThrowingStream<Data, Error>.Continuation? in
+            buffered += data.count
+            if !paused, buffered > Self.highWater { paused = true; dataTask.suspend() }
+            return dataCont
+        }
+        cont?.yield(data)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let c = lock.withLock { () -> CheckedContinuation<HTTPURLResponse, Error>? in let c = headCont; headCont = nil; return c }
+        let (c, cont) = lock.withLock { () -> (CheckedContinuation<HTTPURLResponse, Error>?, AsyncThrowingStream<Data, Error>.Continuation?) in
+            let c = headCont; headCont = nil; return (c, dataCont)
+        }
         c?.resume(throwing: error ?? URLError(.badServerResponse))
-        if let error { dataCont?.finish(throwing: error) } else { dataCont?.finish() }
+        if let error { cont?.finish(throwing: error) } else { cont?.finish() }
         session.finishTasksAndInvalidate()
     }
 }

@@ -83,6 +83,7 @@ import AppKit
         ("shortcutRecord", .string("r")), ("shortcutRecord", .string("shift+r")), ("shortcutRecord", .string("cmd+shift+")),
         ("shortcutPause", .string("cmd+shift+r")), ("recordingsFolder", .string("Movies")), ("showCursor", .string("yes")),
         ("micDeviceId", .number(3)), ("rnnoiseModelPath", .string("model.rnnn")),
+        ("rnnoiseModelPath", .string("/Users/you/Pat's models/sh.rnnn")),
     ])
     func badValuesNameTheKey(key: String, value: JSONValue) {
         var s = AppSettings(), x = Self.extras

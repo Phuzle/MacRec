@@ -179,6 +179,8 @@ enum SettingsMapping {
             case "rnnoiseModelPath":
                 let p = try string(v, k).trimmingCharacters(in: .whitespaces)
                 guard p.isEmpty || p.hasPrefix("/") else { throw bad(k, "must be an absolute path, or \"\" for the bundled model") }
+                // ffmpeg gets it inside single quotes (arnndn=m='…'), where a quote can't be escaped.
+                guard !p.contains("'") else { throw bad(k, "can't contain a ' (rename the file or its folder)") }
                 s.rnnoiseModelPath = p
             case "normalizeLoudness": s.normalizeLoudness = try bool(v, k)
             case "trimSilence": s.trimSilence = try bool(v, k)

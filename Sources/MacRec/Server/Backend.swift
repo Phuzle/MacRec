@@ -88,16 +88,21 @@ enum Backend {
         let before = extras()
         var x = before
         try SettingsMapping.apply(patch, to: &s, extras: &x)
-        // Side effects outside AppSettings first, so a failure leaves everything as it was.
-        if x.recordingsFolder != before.recordingsFolder {
-            do { try Paths.setRecordings(x.recordingsFolder) }
-            catch { throw SettingsMapping.bad("recordingsFolder", "can't be used: \(error.localizedDescription)") }
-        }
-        if x.launchAtLogin != before.launchAtLogin {
+        // Side effects outside AppSettings first, so a failure leaves everything as it was: the login item first,
+        // as it can be set back, then the folder, which puts the login item back if it fails.
+        let loginChanged = x.launchAtLogin != before.launchAtLogin
+        if loginChanged {
             do { try LoginItem.set(x.launchAtLogin) }
             catch {
                 throw APIError(.internal, "macOS didn't allow launch at login: \(error.localizedDescription)",
                                fix: "Move MacRec to /Applications, or allow it in System Settings › General › Login Items.")
+            }
+        }
+        if x.recordingsFolder != before.recordingsFolder {
+            do { try Paths.setRecordings(x.recordingsFolder) }
+            catch {
+                if loginChanged { try? LoginItem.set(before.launchAtLogin) }
+                throw SettingsMapping.bad("recordingsFolder", "can't be used: \(error.localizedDescription)")
             }
         }
         store.s = s   // shortcut changes re-register the hotkeys (RecorderController.installHotKeys)

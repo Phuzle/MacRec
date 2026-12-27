@@ -571,6 +571,12 @@ function patchSettings(patch: Record<string, unknown>) {
       !(v as string).startsWith("/")
     )
       throw new HttpError(400, "bad_request", `${k} must be an absolute path.`)
+    if (k === "rnnoiseModelPath" && (v as string).includes("'"))
+      throw new HttpError(
+        400,
+        "bad_request",
+        "rnnoiseModelPath can't contain a '."
+      )
     if (k === "shortcutRecord" || k === "shortcutPause") {
       const c = canonicalShortcut(v as string)
       if (!c)

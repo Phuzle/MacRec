@@ -27,6 +27,7 @@ final class EventHub: @unchecked Sendable {
     var onClientsChanged: (@Sendable (_ clients: Int, _ micPreview: Int) -> Void)?
 
     var clientCount: Int { lock.withLock { subscribers.count } }
+    var micPreviewCount: Int { lock.withLock { subscribers.values.filter(\.micPreview).count } }
 
     func subscribe(micPreview: Bool = false, page: String? = nil) -> (UUID, AsyncStream<String>) {
         let id = UUID()

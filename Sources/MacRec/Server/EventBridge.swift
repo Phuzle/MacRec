@@ -20,8 +20,13 @@ final class EventBridge {
     init(hub: EventHub) { self.hub = hub }
 
     func start() {
-        hub.onClientsChanged = { [weak self] c, m in
-            Task { @MainActor in self?.clientsChanged(c, micPreview: m) }
+        // The counts are read on the main actor, not passed along: changes from two NIO threads can arrive here in
+        // either order, and a stale (1) after (0), or (0) after (1), would leave the bridge believing the wrong one.
+        hub.onClientsChanged = { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.clientsChanged(self.hub.clientCount, micPreview: self.hub.micPreviewCount)
+            }
         }
         let ctl = RecorderController.shared, lib = Library.shared, store = SettingsStore.shared
         let main = DispatchQueue.main

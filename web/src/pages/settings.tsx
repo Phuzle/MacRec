@@ -889,7 +889,7 @@ function UploadsSection({ s, patch }: P) {
             </Row>
             <Row
               label="Check the connection"
-              description="Writes a small file and deletes it."
+              description="Lists the bucket, to check the address, the keys and the bucket name. It writes nothing."
             >
               <TestButton dest="s3" />
             </Row>

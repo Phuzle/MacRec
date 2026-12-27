@@ -105,6 +105,12 @@ struct MicMeter: View {
 
 struct HUDView: View {
     @ObservedObject var ctl: RecorderController
+    /// Fixed width for the timer, so the HUD doesn't shift every second: the width of "00:00:00" in the timer's font.
+    static let timerWidth: CGFloat = {
+        let size = NSFont.preferredFont(forTextStyle: .title3).pointSize
+        let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium)
+        return ceil(NSAttributedString(string: "00:00:00", attributes: [.font: font]).size().width) + 1
+    }()
     var body: some View {
         HStack(spacing: 12) {
             switch ctl.state {
@@ -116,7 +122,8 @@ struct HUDView: View {
             default:
                 Circle().fill(ctl.state == .paused ? Color.orange : Color.red).frame(width: 10, height: 10)
                     .opacity(ctl.state == .paused ? 1 : 0.9)
-                Text(ctl.elapsedText).font(.system(.title3, design: .monospaced).weight(.medium))
+                Text(ctl.elapsedText).font(.system(.title3).monospacedDigit().weight(.medium))
+                    .frame(width: Self.timerWidth, alignment: .leading)
                 if ctl.state == .recording, ctl.recordsMic {
                     MicMeter(level: ctl.micLevel, warn: ctl.micWarning)
                 }

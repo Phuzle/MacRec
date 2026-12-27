@@ -47,7 +47,11 @@ struct SettingsView: View {
                 Toggle("Remove speaker echo from mic (meetings, no headphones)", isOn: $store.s.echoCancel)
                 Toggle("Normalize loudness to −16 LUFS", isOn: $store.s.normalizeLoudness)
                 Toggle("Trim long silences", isOn: $store.s.trimSilence)
-                TextField("RNNoise model (.rnnn, optional)", text: $store.s.rnnoiseModelPath)
+                Toggle("RNNoise (experimental)", isOn: $store.s.rnnoiseEnabled).disabled(!store.s.cleanAudio)
+                Text("Can produce invalid audio. If it does, MacRec exports again without it.")
+                    .font(.caption).foregroundStyle(.secondary)
+                TextField("RNNoise model (.rnnn, blank = bundled)", text: $store.s.rnnoiseModelPath)
+                    .disabled(!store.s.cleanAudio || !store.s.rnnoiseEnabled)
             }
             Section {
                 Text(FFmpeg.path.map { "ffmpeg: \($0)" } ?? "ffmpeg not found — run `brew install ffmpeg`")

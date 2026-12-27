@@ -19,8 +19,18 @@ enum FFmpeg {
 
 /// Post-processing: per-track audio cleanup → mix → loudness normalize, and video re-encode to an export profile.
 struct Processor {
-    /// Builds the ffmpeg -filter_complex graph. Exposed for tests.
-    static func audioGraph(hasSystem: Bool, hasMic: Bool, s: AppSettings, micInput: String? = nil) -> (graph: String, map: String)? {
+    /// The arnndn model to use, or nil when RNNoise is off (it is experimental: arnndn with sh.rnnn has produced NaN audio).
+    static func rnnoiseModel(_ s: AppSettings) -> String? {
+        guard s.cleanAudio, s.rnnoiseEnabled else { return nil }
+        // A model path set in Settings wins; otherwise use the one bundled in the app (Resources/rnnoise).
+        let model = s.rnnoiseModelPath.isEmpty ? Bundle.main.path(forResource: "sh", ofType: "rnnn") : s.rnnoiseModelPath
+        guard let model, FileManager.default.fileExists(atPath: model) else { return nil }
+        return model
+    }
+
+    /// Builds the ffmpeg -filter_complex graph. Exposed for tests. `injectNaN` (debug builds only) breaks the RNNoise chain on purpose.
+    static func audioGraph(hasSystem: Bool, hasMic: Bool, s: AppSettings, micInput: String? = nil,
+                           skipRnnoise: Bool = false, injectNaN: Bool = false) -> (graph: String, map: String)? {
         guard hasSystem || hasMic else { return nil }
         // Input audio stream order from the recorder: system first (if present), then mic.
         var sysIdx: Int?, micIdx: Int?
@@ -35,9 +45,7 @@ struct Processor {
             var f = ["aresample=48000"]
             if s.cleanAudio {
                 f += ["highpass=f=80", "adeclick"]
-                // A model path set in Settings wins; otherwise use the one bundled in the app (Resources/rnnoise).
-                let model = s.rnnoiseModelPath.isEmpty ? Bundle.main.path(forResource: "sh", ofType: "rnnn") : s.rnnoiseModelPath
-                if let model, FileManager.default.fileExists(atPath: model) {
+                if !skipRnnoise, let model = rnnoiseModel(s) {
                     f.append("arnndn=m='\(model)'")
                 }
                 f += ["afftdn=nr=14:nf=-45:tn=1",       // spectral denoise, tracks noise floor
@@ -56,15 +64,17 @@ struct Processor {
         }
 
         var tail = ""
+        // All-NaN samples inside the chain crash ffmpeg, so the debug injection goes last, where the encoder reports it as arnndn's did.
+        let nan = injectNaN && !skipRnnoise && micIdx != nil && rnnoiseModel(s) != nil ? ",aeval=exprs=0/0:c=same" : ""
         let norm = s.normalizeLoudness ? ",loudnorm=I=-16:TP=-1.5:LRA=11" : ""
         let trim = s.trimSilence ? ",silenceremove=stop_periods=-1:stop_duration=1.5:stop_threshold=-45dB" : ""
         if labels.count == 2 {
             // Duck system audio under the voice so speech stays intelligible.
             chains.append("[mic]asplit=2[micA][micB]")
             chains.append("[sys][micA]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=300[sysd]")
-            chains.append("[micB][sysd]amix=inputs=2:normalize=0:duration=longest\(trim)\(norm),aformat=channel_layouts=stereo[aout]")
+            chains.append("[micB][sysd]amix=inputs=2:normalize=0:duration=longest\(trim)\(norm),aformat=channel_layouts=stereo\(nan)[aout]")
         } else {
-            tail = "[\(labels[0].dropFirst().dropLast())]anull\(trim)\(norm),aformat=channel_layouts=stereo[aout]"
+            tail = "[\(labels[0].dropFirst().dropLast())]anull\(trim)\(norm),aformat=channel_layouts=stereo\(nan)[aout]"
             chains.append(tail)
         }
         return (chains.joined(separator: ";"), "[aout]")
@@ -83,27 +93,62 @@ struct Processor {
         }
     }
 
-    /// Runs ffmpeg and reports progress 0...1 using `-progress pipe:1`.
-    static func run(rec: Recording, settings s: AppSettings, videoSource: URL? = nil, micOverride: URL? = nil, onProgress: @escaping @Sendable (Double) -> Void) async throws -> String {
+    struct Output {
+        var file: String
+        var rnnoiseSkipped = false   // RNNoise was on but produced invalid audio, so the export ran without it
+    }
+    static let rnnoiseSkippedNote = "RNNoise skipped: it produced invalid audio"
+
+    /// Runs ffmpeg and reports progress 0...1 using `-progress pipe:1`. Writes `final.partial.mp4`, renamed to `final.mp4` only on
+    /// success, and the whole ffmpeg log to `process.log`. If RNNoise is on and the log shows NaN, runs once more without it.
+    static func run(rec: Recording, settings s: AppSettings, videoSource: URL? = nil, micOverride: URL? = nil, skipRnnoise: Bool = false,
+                    onProgress: @escaping @Sendable (Double) -> Void) async throws -> Output {
         guard let ff = FFmpeg.path else { throw ProcessError.noFFmpeg }
+        let log = rec.dir.appendingPathComponent("process.log")
+        try? FileManager.default.removeItem(at: log)
+        let rnnoise = !skipRnnoise && rec.hasMic && rnnoiseModel(s) != nil
+        var injectNaN = false
+        #if DEBUG
+        // Dev check of the fallback: MACREC_FORCE_RNNOISE_NAN=1 makes the first run with arnndn produce NaN audio.
+        injectNaN = rnnoise && ProcessInfo.processInfo.environment["MACREC_FORCE_RNNOISE_NAN"] != nil
+        #endif
+        do {
+            return Output(file: try await runOnce(ff: ff, rec: rec, s: s, videoSource: videoSource, micOverride: micOverride,
+                                                  skipRnnoise: !rnnoise, injectNaN: injectNaN, log: log, onProgress: onProgress))
+        } catch let e as FFmpegFailure where rnnoise && e.log.contains("NaN") {
+            appendLog("\n--- ffmpeg produced NaN audio with RNNoise (arnndn); running once more without it ---\n\n", to: log)
+            do {
+                return Output(file: try await runOnce(ff: ff, rec: rec, s: s, videoSource: videoSource, micOverride: micOverride,
+                                                      skipRnnoise: true, injectNaN: false, log: log, onProgress: onProgress),
+                              rnnoiseSkipped: true)
+            } catch let e as FFmpegFailure { throw ProcessError.failed(e.short) }
+        } catch let e as FFmpegFailure { throw ProcessError.failed(e.short) }
+    }
+
+    private struct FFmpegFailure: Error { let log: String; let short: String }
+
+    private static func runOnce(ff: String, rec: Recording, s: AppSettings, videoSource: URL?, micOverride: URL?, skipRnnoise: Bool,
+                                injectNaN: Bool, log: URL, onProgress: @escaping @Sendable (Double) -> Void) async throws -> String {
         let out = "final.mp4"
         let outURL = rec.dir.appendingPathComponent(out)
-        try? FileManager.default.removeItem(at: outURL)
+        let partURL = rec.dir.appendingPathComponent("final.partial.mp4")
+        let fm = FileManager.default
+        try? fm.removeItem(at: partURL)
 
-        var args = ["-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-i", rec.rawURL.path]
+        var args = ["-y", "-hide_banner", "-loglevel", "level+info", "-nostats", "-progress", "pipe:1", "-i", rec.rawURL.path]
         var next = 1
         if let v = videoSource { args += ["-i", v.path]; next += 1 }
         var micLabel: String?
         if let m = micOverride { args += ["-f", "f32le", "-ar", "48000", "-ac", "1", "-i", m.path]; micLabel = "[\(next):a]"; next += 1 }
         args += videoArgs(s.exportProfile)
         args += ["-map", videoSource == nil ? "0:v:0" : "1:v:0"]
-        if let a = audioGraph(hasSystem: rec.hasSystem, hasMic: rec.hasMic, s: s, micInput: micLabel) {
+        if let a = audioGraph(hasSystem: rec.hasSystem, hasMic: rec.hasMic, s: s, micInput: micLabel, skipRnnoise: skipRnnoise, injectNaN: injectNaN) {
             args += ["-filter_complex", a.graph, "-map", a.map, "-c:a", "aac", "-b:a", "192k"]
         }
         var outDur = rec.duration
         if let a = rec.trimStart, a > 0 { args += ["-ss", String(format: "%.3f", a)]; outDur -= a }
         if let b = rec.trimEnd, b > 0, b < rec.duration { args += ["-to", String(format: "%.3f", b)]; outDur = b - (rec.trimStart ?? 0) }
-        args.append(outURL.path)
+        args.append(partURL.path)
 
         let total = max(outDur, 0.1)
         let p = Process()
@@ -120,17 +165,39 @@ struct Processor {
                 if let us = Double(line.dropFirst("out_time_us=".count)) { onProgress(min(0.99, us / 1_000_000 / total)) }
             }
         }
-        try p.run()
+        do { try p.run() } catch { try? fm.removeItem(at: partURL); throw error }
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             p.terminationHandler = { _ in c.resume() }
             if !p.isRunning { c.resume() }
         }
         outPipe.fileHandleForReading.readabilityHandler = nil
         errPipe.fileHandleForReading.readabilityHandler = nil
+        let stderr = String(decoding: errBox.data, as: UTF8.self)
+        let cmd = ([ff] + args).map { a in a.contains(where: { " ;'[]".contains($0) }) ? "\"\(a)\"" : a }.joined(separator: " ")
+        appendLog("$ \(cmd)\n\n\(stderr)\nexit status \(p.terminationStatus)\n", to: log)
         guard p.terminationStatus == 0 else {
-            throw ProcessError.failed(String(data: errBox.data, encoding: .utf8)?.suffix(600).description ?? "ffmpeg failed")
+            try? fm.removeItem(at: partURL)
+            throw FFmpegFailure(log: stderr, short: shortError(stderr))
         }
+        try? fm.removeItem(at: outURL)
+        try fm.moveItem(at: partURL, to: outURL)
         return out
+    }
+
+    /// The error lines of an ffmpeg log (run with `-loglevel level+info`), for the library row; the whole log is in process.log.
+    static func shortError(_ log: String) -> String {
+        let errs = log.split(separator: "\n").filter { $0.contains("[error]") || $0.contains("[fatal]") }
+            .map { $0.replacingOccurrences(of: " [error]", with: "").replacingOccurrences(of: " [fatal]", with: "")
+                     .replacingOccurrences(of: "[error] ", with: "").replacingOccurrences(of: "[fatal] ", with: "") }
+        let text = errs.isEmpty ? log : errs.joined(separator: "\n")
+        let t = String(text.trimmingCharacters(in: .whitespacesAndNewlines).suffix(600))
+        return t.isEmpty ? "ffmpeg failed" : t
+    }
+
+    private static func appendLog(_ text: String, to url: URL) {
+        let d = Data(text.utf8)
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(d); try? h.close() }
+        else { try? d.write(to: url) }
     }
 }
 

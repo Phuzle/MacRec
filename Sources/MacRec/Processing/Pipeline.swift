@@ -21,7 +21,8 @@ final class Pipeline: ObservableObject {
         }
     }
 
-    func process(_ id: UUID) { run(id) { [self] in await doProcess(id) } }
+    /// `skipRnnoise` leaves out arnndn even when RNNoise is on in Settings (for "Retry without RNNoise").
+    func process(_ id: UUID, skipRnnoise: Bool = false) { run(id) { [self] in await doProcess(id, skipRnnoise: skipRnnoise) } }
     func upload(_ id: UUID) { run(id) { [self] in await doUpload(id) } }
     func cancel(_ id: UUID) { tasks[id]?.cancel() }
 
@@ -35,9 +36,10 @@ final class Pipeline: ObservableObject {
         tasks[id] = Task { await work(); self.tasks[id] = nil }
     }
 
-    private func doProcess(_ id: UUID) async {
+    private func doProcess(_ id: UUID, skipRnnoise: Bool = false) async {
         guard let rec = lib.get(id) else { return }
         lib.update(id) { $0.status = .processing; $0.progress = 0; $0.error = nil }
+        try? FileManager.default.removeItem(at: rec.dir.appendingPathComponent("process.log"))   // so "Show log" never shows an older run
         do {
             let st = store.s
             var zoomed: URL?
@@ -59,11 +61,13 @@ final class Pipeline: ObservableObject {
             }
             defer { if let a = aec { try? FileManager.default.removeItem(at: a.url) } }
             let base = (zoomed == nil ? 0.0 : 0.5) + (aec == nil ? 0 : 0.15)
-            let file = try await Processor.run(rec: rec, settings: st, videoSource: zoomed, micOverride: aec?.url) { p in
+            let out = try await Processor.run(rec: rec, settings: st, videoSource: zoomed, micOverride: aec?.url, skipRnnoise: skipRnnoise) { p in
                 Task { @MainActor in Library.shared.setProgress(id, base + p * (1 - base)) }
             }
-            let note = aec?.note ?? ((rec.hasSystem && rec.hasMic && st.echoCancel) ? "No speaker echo detected (headphones?) — mic left as is" : nil)
-            lib.update(id) { $0.processedFile = file; $0.status = .processed; $0.progress = 1; $0.note = note }
+            let echo = aec?.note ?? ((rec.hasSystem && rec.hasMic && st.echoCancel) ? "No speaker echo detected (headphones?) — mic left as is" : nil)
+            let notes = [echo, out.rnnoiseSkipped ? Processor.rnnoiseSkippedNote : nil].compactMap { $0 }
+            let note = notes.isEmpty ? nil : notes.joined(separator: " · ")
+            lib.update(id) { $0.processedFile = out.file; $0.status = .processed; $0.progress = 1; $0.note = note }
             Notifier.post("Recording ready", rec.title)
         } catch {
             lib.update(id) { $0.status = .failed; $0.error = error.localizedDescription }

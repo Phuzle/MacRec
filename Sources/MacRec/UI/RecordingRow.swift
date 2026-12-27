@@ -15,6 +15,7 @@ struct RecordingRow: View {
     @State private var streamTo: StreamItem?
     @State private var streamError: String?
 
+    var logURL: URL { rec.dir.appendingPathComponent("process.log") }
     var busy: Bool { rec.status == .processing || rec.status == .uploading || rec.status == .downloading }
 
     private func stream() {
@@ -113,6 +114,9 @@ struct RecordingRow: View {
                         if store.s.hasUploadTarget { Button(rec.shareLink == nil ? "Upload" : "Re-upload") { Pipeline.shared.upload(rec.id) } }
                     } else {
                         Button("Cancel") { Pipeline.shared.cancel(rec.id) }
+                    }
+                    if rec.status == .failed, FileManager.default.fileExists(atPath: logURL.path) {
+                        Button("Show log") { NSWorkspace.shared.open(logURL) }.help("Open the whole ffmpeg log (process.log)")
                     }
                     if let link = rec.shareLink {
                         Button(copied ? "Copied ✓" : "Copy link") {

@@ -5,8 +5,6 @@ import ServiceManagement
 /// First-run guide: welcome → permissions → sound → where copies go → ready. Shown once.
 struct OnboardingView: View {
     @EnvironmentObject var store: SettingsStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openWindow) private var openWindow
     @State private var step = min(UserDefaults.standard.integer(forKey: "macrec.onboardStep"), 4)
     @State private var screenOK = ScreenPermission.granted
     @State private var askedScreen = false
@@ -45,7 +43,7 @@ struct OnboardingView: View {
                         .disabled(step == 1 && !requiredOK).help(step == 1 && !requiredOK ? "Allow Screen Recording and Microphone to continue" : "")
                 }
                 else {
-                    Button("Open Settings") { finish(); Windows.open("settings", openWindow) }
+                    Button("Open Settings") { finish(); AppRouter.openSettings() }
                     Button("Done") { finish() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                 }
             }
@@ -240,7 +238,7 @@ struct OnboardingView: View {
         store.s.onboarded = true
         UserDefaults.standard.removeObject(forKey: "macrec.onboardStep")
         do { if launchAtLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } } catch {}
-        dismiss()
+        AppRouter.close(.welcome)
     }
 }
 

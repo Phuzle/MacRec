@@ -3,9 +3,10 @@ import AppKit
 
 @main
 struct MacRecApp: App {
-    @StateObject private var ctl = RecorderController.shared
-    @StateObject private var store = SettingsStore.shared
-    @StateObject private var lib = Library.shared
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    /// Command-line dev tools run headless and exit; no menu bar item or windows for them.
+    static let isToolRun = CommandLine.arguments.contains { ["--render-zoom", "--process-test", "--upload-test", "--aec-selftest"].contains($0) }
 
     init() {
         // Dev tool: MacRec --render-zoom <raw.mov> <cursor.json> <out.mov> [level]
@@ -25,62 +26,30 @@ struct MacRecApp: App {
             Task { @MainActor in exit(await UploadSelfTest.run(endpoint: a[i+1], bucket: a[i+2], key: a[i+3], secret: a[i+4]) ? 0 : 1) }
         }
         if let i = a.firstIndex(of: "--aec-selftest"), a.count > i + 1 { AECSelfTest.run(dir: a[i+1]); exit(0) }
-        RecorderController.shared.installHotKeys()
     }
 
     var body: some Scene {
-        MenuBarExtra {
-            MenuView().environmentObject(ctl).environmentObject(store)
-        } label: {
-            MenuBarLabel().environmentObject(ctl)
-        }
-        .menuBarExtraStyle(.window)
-
-        Window("MacRec Library", id: "library") {
-            LibraryView().environmentObject(lib).environmentObject(store)
-                .frame(minWidth: 940, minHeight: 520)
-        }
-        .defaultSize(width: 1100, height: 700)
-
-        Window("Welcome to MacRec", id: "onboarding") {
-            OnboardingView().environmentObject(store)
-        }
-        .windowResizability(.contentSize)
-
-        Window("MacRec Settings", id: "settings") {
-            SettingsView().environmentObject(store)
-                .frame(width: 620, height: 560)
-        }
-        .windowResizability(.contentSize)
+        // The menu bar item and every window are AppKit (AppDelegate, StatusMenuController, AppRouter).
+        // A SwiftUI App needs at least one scene; a menu bar extra that is never inserted adds nothing
+        // (unlike a Settings scene, which would claim ⌘, in the app's menu).
+        MenuBarExtra("MacRec", systemImage: "record.circle", isInserted: .constant(false)) { EmptyView() }
     }
 }
 
-struct MenuBarLabel: View {
-    @EnvironmentObject var ctl: RecorderController
-    @Environment(\.openWindow) private var openWindow
-    var body: some View {
-        label.onAppear {
-            Task { await Library.shared.recoverOrphans() }
-            // The menu bar label exists from launch, so this is where the first-run guide opens.
-            if SettingsStore.shared.s.onboarded != true || CommandLine.arguments.contains("--show-onboarding") {
-                Windows.open("onboarding", openWindow)
-            }
-        }
-    }
-    @ViewBuilder private var label: some View {
-        switch ctl.state {
-        case .recording, .paused:
-            // No time here: MenuBarExtra labels ignore .monospacedDigit(), so the width jumped every second (phase 1 brings it back).
-            Image(systemName: ctl.state == .paused ? "pause.circle.fill" : "record.circle.fill")
-        default:
-            Image(systemName: "record.circle")
-        }
-    }
-}
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusMenu: StatusMenuController?
 
-enum Windows {
-    @MainActor static func open(_ id: String, _ openWindow: OpenWindowAction) {
-        openWindow(id: id)
-        NSApp.activate(ignoringOtherApps: true)
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !MacRecApp.isToolRun else { return }
+        statusMenu = StatusMenuController()
+        RecorderController.shared.installHotKeys()
+        NotificationCenter.default.addObserver(forName: .macrecShowLibrary, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { AppRouter.openLibrary() }
+        }
+        Task { await Library.shared.recoverOrphans() }
+        if SettingsStore.shared.s.onboarded != true || CommandLine.arguments.contains("--show-onboarding") {
+            AppRouter.openWelcome()
+        }
     }
 }

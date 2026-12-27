@@ -56,6 +56,7 @@ struct AppSettings: Codable, Equatable {
     var captureMode: CaptureMode = .display
     var recordSystemAudio = true
     var recordMic = true
+    var micDeviceId: String?                  // AVCaptureDevice.uniqueID; nil = the system default input
     var showCursor = true
     var fps = 60
     var outputScale: OutputScale = .native

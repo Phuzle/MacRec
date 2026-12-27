@@ -45,8 +45,10 @@ final class RecorderController: ObservableObject {
     private var engineRef = RecordingEngine()
 
     var isActive: Bool { state != .idle }
-    var elapsedText: String {
-        let t = Int(elapsed)
+    /// The one timer format, shared by the menu bar, the menu and the HUD.
+    var elapsedText: String { Self.format(elapsed) }
+    static func format(_ seconds: TimeInterval) -> String {
+        let t = Int(seconds.isFinite ? max(0, seconds) : 0)
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%02d:%02d", t / 60, t % 60)
     }
 
@@ -70,7 +72,8 @@ final class RecorderController: ObservableObject {
 
     // MARK: Start
 
-    func start() async {
+    /// Starts a recording. `mode` overrides the default capture mode from Settings (the menu's Record Display/Window/Region).
+    func start(mode: CaptureMode? = nil) async {
         guard state == .idle else { return }
         lastError = nil
         let s = store.s
@@ -84,7 +87,7 @@ final class RecorderController: ObservableObject {
         let source: CaptureRequest.Source
         var regionRect: CGRect?
         var displayFrame: CGRect?
-        switch s.captureMode {
+        switch mode ?? s.captureMode {
         case .display:
             guard let d = catalog.displays.first(where: { $0.displayID == selectedDisplayID }) ?? catalog.displays.first else { lastError = "No display found"; return }
             source = .display(d); displayFrame = d.frame

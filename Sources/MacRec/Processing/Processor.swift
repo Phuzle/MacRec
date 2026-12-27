@@ -28,6 +28,15 @@ struct Processor {
         return model
     }
 
+    /// A value for a filter option inside -filter_complex, escaped for both levels ffmpeg parses: first the option
+    /// (`\ ' :`), then the graph (`\ ' [ ] , ;`). Quoting with '…' can't hold a ', and leaves : and \ to the option level.
+    static func filterValue(_ s: String) -> String {
+        func esc(_ s: String, _ special: Set<Character>) -> String {
+            String(s.flatMap { special.contains($0) ? ["\\", $0] : [$0] })
+        }
+        return esc(esc(s, ["\\", "'", ":"]), ["\\", "'", "[", "]", ",", ";"])
+    }
+
     /// Builds the ffmpeg -filter_complex graph. Exposed for tests. `injectNaN` (debug builds only) breaks the RNNoise chain on purpose.
     static func audioGraph(hasSystem: Bool, hasMic: Bool, s: AppSettings, micInput: String? = nil,
                            skipRnnoise: Bool = false, injectNaN: Bool = false) -> (graph: String, map: String)? {
@@ -46,7 +55,7 @@ struct Processor {
             if s.cleanAudio {
                 f += ["highpass=f=80", "adeclick"]
                 if !skipRnnoise, let model = rnnoiseModel(s) {
-                    f.append("arnndn=m='\(model)'")
+                    f.append("arnndn=m=\(filterValue(model))")
                 }
                 f += ["afftdn=nr=14:nf=-45:tn=1",       // spectral denoise, tracks noise floor
                       "agate=threshold=0.012:ratio=2:attack=5:release=250", // soften between-speech hiss

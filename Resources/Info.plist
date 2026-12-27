@@ -15,6 +15,7 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>MacRec records your voice alongside the screen.</string>
     <key>NSCameraUsageDescription</key><string>MacRec shows your camera as a floating bubble in recordings.</string>
+    <key>NSAppleEventsUsageDescription</key><string>MacRec brings its open browser tab to the front instead of opening a new one.</string>
     <key>NSScreenCaptureUsageDescription</key><string>MacRec records your screen and system audio.</string>
 </dict>
 </plist>

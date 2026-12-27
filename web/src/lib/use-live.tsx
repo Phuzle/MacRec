@@ -10,6 +10,8 @@ import {
   type Recording,
   type Settings,
 } from "@/lib/api"
+import { isBusy, watchBusy } from "@/lib/busy"
+import { navigate } from "@/lib/router"
 import {
   initialLive,
   liveReducer,
@@ -30,6 +32,7 @@ const LiveContext = React.createContext<Live | undefined>(undefined)
 type Source = Pick<EventSource, "addEventListener" | "close"> & {
   onopen: EventSource["onopen"]
   onerror: EventSource["onerror"]
+  readyState?: number
 }
 export type SourceFactory = (url: string) => Source
 
@@ -37,43 +40,71 @@ const defaultFactory: SourceFactory = (url) =>
   new EventSource(url, { withCredentials: true })
 
 // useEventStream opens an EventSource on url and calls onEvent with each
-// named event's parsed data. EventSource reconnects by itself.
+// named event's parsed data. EventSource reconnects by itself after a dropped
+// connection, but gives up for good on an error answer (for example while the
+// app is restarting), so then a new one is opened, waiting longer each time.
 export function useEventStream(
   url: string | null,
   onEvent: <K extends EventName>(name: K, data: EventMap[K]) => void,
   opts: {
     onOpen?: () => void
     onLost?: () => void
+    // onClosed: the browser gave up on the stream; a new one opens shortly.
+    onClosed?: () => void
     factory?: SourceFactory
   } = {}
 ) {
   const handler = React.useRef(onEvent)
   const open = React.useRef(opts.onOpen)
   const lost = React.useRef(opts.onLost)
+  const closed = React.useRef(opts.onClosed)
   React.useLayoutEffect(() => {
     handler.current = onEvent
     open.current = opts.onOpen
     lost.current = opts.onLost
+    closed.current = opts.onClosed
   })
   const factory = opts.factory ?? defaultFactory
   React.useEffect(() => {
     if (!url) return
-    const es = factory(url)
-    for (const name of eventNames) {
-      es.addEventListener(name, (e: Event) => {
-        const text = (e as MessageEvent<string>).data
-        let data: unknown
-        try {
-          data = JSON.parse(text)
-        } catch {
-          return
-        }
-        handler.current(name, data as EventMap[typeof name])
-      })
+    let es: Source | undefined
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let delay = 1000
+    let stopped = false
+    const connect = () => {
+      const s = factory(url)
+      es = s
+      for (const name of eventNames) {
+        s.addEventListener(name, (e: Event) => {
+          const text = (e as MessageEvent<string>).data
+          let data: unknown
+          try {
+            data = JSON.parse(text)
+          } catch {
+            return
+          }
+          handler.current(name, data as EventMap[typeof name])
+        })
+      }
+      s.onopen = () => {
+        delay = 1000
+        open.current?.()
+      }
+      s.onerror = () => {
+        lost.current?.()
+        if (s.readyState !== 2 || stopped) return // 2 = CLOSED: the browser stopped retrying
+        s.close()
+        closed.current?.()
+        retry = setTimeout(connect, delay)
+        delay = Math.min(delay * 2, 15000)
+      }
     }
-    es.onopen = () => open.current?.()
-    es.onerror = () => lost.current?.()
-    return () => es.close()
+    connect()
+    return () => {
+      stopped = true
+      if (retry) clearTimeout(retry)
+      es?.close()
+    }
   }, [url, factory])
 }
 
@@ -85,6 +116,16 @@ export function LiveProvider({
   factory?: SourceFactory
 }) {
   const [state, dispatch] = React.useReducer(liveReducer, initialLive)
+
+  // Tell the app whether this tab is busy, so "Open MacRec" leaves it alone.
+  const busyNow = React.useRef<boolean | undefined>(undefined)
+  const reportBusy = React.useCallback(() => {
+    const b = isBusy()
+    if (b === busyNow.current) return
+    busyNow.current = b
+    void api.setPageBusy(b).catch(() => {})
+  }, [])
+  React.useEffect(() => watchBusy(() => reportBusy()), [reportBusy])
 
   const reload = React.useCallback(() => {
     api.library().then(
@@ -102,7 +143,24 @@ export function LiveProvider({
     (name, data) => {
       dispatch({ type: "event", name, data } as LiveAction)
       // Every (re)connect: what changed while away is read again.
-      if (name === "hello") reload()
+      if (name === "hello") {
+        reload()
+        // The app forgets a tab's busy state when its stream drops.
+        busyNow.current = undefined
+        reportBusy()
+      }
+      // "Open MacRec" in the menu bar while this tab is open: show that page here,
+      // unless the person is in the middle of something here.
+      if (name === "navigate") {
+        const { path } = data as EventMap["navigate"]
+        if (!path.startsWith("/") || path.startsWith("//")) return
+        if (isBusy()) {
+          void api.openInNewTab(path).catch(() => {})
+          return
+        }
+        navigate(path)
+        window.focus()
+      }
       // Google sign-in finished (or failed) in another tab.
       if (name === "driveConnect") {
         const { ok, message } = data as EventMap["driveConnect"]
@@ -116,7 +174,13 @@ export function LiveProvider({
         )
       }
     },
-    { onLost: () => dispatch({ type: "connection", value: "lost" }), factory }
+    {
+      onLost: () => dispatch({ type: "connection", value: "lost" }),
+      // A refused stream may mean the session is gone: any API call that gets
+      // 401 shows the sign-in page.
+      onClosed: () => void api.state().catch(() => {}),
+      factory,
+    }
   )
 
   const value = React.useMemo<Live>(

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 
+import { setupGaps } from "@/components/setup-banner"
+import type { Permissions, Settings } from "@/lib/api"
 import { bytes, duration, shortcutFrom, shortcutKeys, when } from "@/lib/format"
 import { asFilter, counts, matchesSearch, status, visible } from "@/lib/library"
 import { routeFor } from "@/lib/router"
@@ -150,5 +152,34 @@ describe("routes", () => {
     })
     expect(routeFor("/settings/nope")).toEqual({ page: "missing" })
     expect(routeFor("/welcome")).toEqual({ page: "welcome" })
+  })
+})
+
+describe("setup banner", () => {
+  const granted = {
+    screen: "granted",
+    microphone: "granted",
+    camera: "unknown",
+  } as Permissions
+  const s = (patch: Partial<Settings>) =>
+    ({ onboarded: true, recordMic: true, ...patch }) as Settings
+
+  it("stays away once setup is done", () => {
+    expect(setupGaps(s({}), granted)).toBeNull()
+    expect(setupGaps(null, granted)).toBeNull()
+  })
+  it("shows when the welcome steps were skipped", () => {
+    expect(setupGaps(s({ onboarded: false }), granted)).toEqual([])
+  })
+  it("names the permissions still off; the mic only if it's used", () => {
+    const off = {
+      ...granted,
+      screen: "denied",
+      microphone: "denied",
+    } as Permissions
+    expect(setupGaps(s({}), off)).toEqual(["Screen Recording", "Microphone"])
+    expect(setupGaps(s({ recordMic: false }), off)).toEqual([
+      "Screen Recording",
+    ])
   })
 })

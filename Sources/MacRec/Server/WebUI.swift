@@ -14,10 +14,17 @@ enum WebUI {
 
     /// Makes a one-time token and opens `path` (such as `/`, `/settings` or `/recordings/<id>`) in the default browser,
     /// already signed in. Starts the server first if it isn't running; if it can't start, says why in an alert.
-    static func open(path: String = "/") {
+    /// `reuse`: show it in the open page (if one is idle) instead of a new tab.
+    static func open(path: String = "/", reuse: Bool = true) {
         WebServer.shared.onReady { r in
             switch r {
             case .success(let port):
+                // A page is already open: send it there and bring its tab forward, instead of a new tab.
+                if reuse, WebServer.shared.hub.sendToNewestPage("navigate", NavigateDTO(path: AccessControl.safeNext(path))) {
+                    if printOnly { print("MacRec would reuse the open page: \(path)"); fflush(stdout) }
+                    else { BrowserTab.bringForward(origin: "http://127.0.0.1:\(port)") }
+                    return
+                }
                 guard let u = signInURL(port: port, path: path) else { return }
                 if printOnly { print("MacRec would open: \(u.absoluteString)"); fflush(stdout) } else { NSWorkspace.shared.open(u) }
             case .failure(let f):
@@ -29,6 +36,8 @@ enum WebUI {
     /// Development (`--print-web-url`): print the links the app would open, and the reason it couldn't, instead of
     /// opening the browser or an alert. Headless runs and smoke tests use this.
     static let printOnly = CommandLine.arguments.contains("--print-web-url")
+
+    struct NavigateDTO: Encodable, Sendable { let path: String }
 
     private static var alertShown = false
 

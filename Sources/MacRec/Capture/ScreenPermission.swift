@@ -13,4 +13,13 @@ enum ScreenPermission {
             !((w[kCGWindowName as String] as? String) ?? "").isEmpty
         }
     }
+
+    /// Quits and opens this copy of MacRec again (macOS applies a new Screen Recording grant only after a restart).
+    static func relaunch() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 1; /usr/bin/open -n \"$0\"", Bundle.main.bundlePath]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
 }

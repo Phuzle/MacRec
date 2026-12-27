@@ -1,16 +1,22 @@
 import Foundation
 import Hummingbird
 import Security
+import CryptoKit
 
 /// Who may talk to the server (docs/api.md, "Access"): one-time tokens, session cookies, Host and Origin checks.
-/// Everything is in memory, so quitting the app signs every browser out.
+/// Sessions are kept (hashed) in `store`, so reopening the app doesn't sign the browser out.
 final class AccessControl: @unchecked Sendable {
     static let cookieName = "macrec_session"
     static let tokenLifetime: TimeInterval = 60
+    /// A session lasts this long after it was last used.
+    static let sessionLifetime: TimeInterval = 30 * 24 * 3600
+    /// Only rewrite the file when a session's expiry moves by more than this.
+    private static let refreshStep: TimeInterval = 24 * 3600
 
     private let lock = NSLock()
     private var tokens: [String: Date] = [:]     // token → expiry
-    private var sessions: Set<String> = []
+    private var sessions: [String: Date] = [:]   // SHA-256 of the cookie value → expiry
+    private let store: URL?
     private var _port: Int
     private let devOrigin: String?
     private let extraHosts: Set<String>
@@ -18,9 +24,16 @@ final class AccessControl: @unchecked Sendable {
 
     /// - devOrigin: `MACREC_DEV_ORIGIN`, honoured only in DEBUG builds (the caller decides).
     /// - extraHosts: tests only (the test frameworks send `Host: localhost`).
-    init(port: Int, devOrigin: String? = nil, extraHosts: Set<String> = [], now: @escaping @Sendable () -> Date = { Date() }) {
+    /// - store: where sessions are kept between launches (nil: memory only, for tests).
+    init(port: Int, devOrigin: String? = nil, extraHosts: Set<String> = [], store: URL? = nil,
+         now: @escaping @Sendable () -> Date = { Date() }) {
         _port = port; self.devOrigin = devOrigin.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
-        self.extraHosts = extraHosts; self.now = now
+        self.extraHosts = extraHosts; self.store = store; self.now = now
+        if let store, let d = try? Data(contentsOf: store),
+           let saved = try? JSONDecoder.iso.decode([String: Date].self, from: d) {
+            let n = now()
+            sessions = saved.filter { $0.value > n }
+        }
     }
 
     var port: Int {
@@ -50,16 +63,37 @@ final class AccessControl: @unchecked Sendable {
     /// Single use: a token is gone after the first try, valid or late.
     func redeem(_ token: String) -> String? {
         lock.withLock {
-            guard let exp = tokens.removeValue(forKey: token), exp > now() else { return nil }
+            let n = now()
+            guard let exp = tokens.removeValue(forKey: token), exp > n else { return nil }
             let s = Self.randomToken()
-            sessions.insert(s)
+            sessions = sessions.filter { $0.value > n }
+            sessions[Self.hash(s)] = n.addingTimeInterval(Self.sessionLifetime)
+            save()
             return s
         }
     }
 
     func isSession(_ s: String?) -> Bool {
         guard let s, !s.isEmpty else { return false }
-        return lock.withLock { sessions.contains(s) }
+        return lock.withLock {
+            let h = Self.hash(s), n = now()
+            guard let exp = sessions[h], exp > n else { return false }
+            let fresh = n.addingTimeInterval(Self.sessionLifetime)
+            if fresh.timeIntervalSince(exp) > Self.refreshStep { sessions[h] = fresh; save() }
+            return true
+        }
+    }
+
+    /// Only hashes are written, so the file alone can't sign anyone in. Call with the lock held.
+    private func save() {
+        guard let store, let d = try? JSONEncoder.iso.encode(sessions) else { return }
+        try? FileManager.default.createDirectory(at: store.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? d.write(to: store, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.path)
+    }
+
+    static func hash(_ s: String) -> String {
+        SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: Host and Origin
@@ -127,8 +161,8 @@ struct AccessMiddleware<Context: RequestContext>: RouterMiddleware {
             return Pages.html(Pages.signIn, status: .unauthorized)
         }
         var r = Response(status: .found, headers: [.location: AccessControl.safeNext(q["next"].map(String.init)), .cacheControl: "no-store"])
-        // No Max-Age: the cookie ends with the browser session.
-        r.headers[values: .setCookie] = ["\(AccessControl.cookieName)=\(session); HttpOnly; SameSite=Strict; Path=/"]
+        // Max-Age matches the server's session lifetime, so quitting the browser or the app doesn't sign you out.
+        r.headers[values: .setCookie] = ["\(AccessControl.cookieName)=\(session); HttpOnly; SameSite=Strict; Path=/; Max-Age=\(Int(AccessControl.sessionLifetime))"]
         return r
     }
 }
@@ -153,4 +187,11 @@ enum Pages {
     static let signIn = page("MacRec", "Open MacRec from the menu bar to sign in.")
     static let notBuilt = page("The MacRec web UI isn't built",
                                "This build of MacRec has no web assets. Build <code>web/</code> and copy <code>web/dist</code> to <code>MacRec.app/Contents/Resources/web</code>, or set <code>MACREC_WEB_DIR</code>. The API under <code>/api</code> works.")
+}
+
+private extension JSONEncoder {
+    static let iso: JSONEncoder = { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }()
+}
+private extension JSONDecoder {
+    static let iso: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
 }

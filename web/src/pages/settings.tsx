@@ -83,11 +83,11 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
       ?.scrollIntoView({ block: "nearest", inline: "center" })
   }, [section])
   return (
-    <>
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
       <nav
         ref={nav}
         aria-label="Settings sections"
-        className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1 md:hidden"
+        className="well flex max-w-full gap-0.5 self-center overflow-x-auto rounded-xl p-0.5"
       >
         {settingsSections.map((s) => (
           <Link
@@ -95,9 +95,9 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
             href={`/settings/${s}`}
             aria-current={s === section ? "page" : undefined}
             className={cn(
-              "shrink-0 rounded-full px-3 py-1 text-sm whitespace-nowrap",
+              "shrink-0 rounded-[10px] px-3 py-1 text-sm whitespace-nowrap",
               s === section
-                ? "bg-secondary font-medium"
+                ? "bg-card font-medium shadow-sm dark:bg-white/10 dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.1),0_1px_3px_rgb(0_0_0/0.6)]"
                 : "text-muted-foreground hover:text-foreground"
             )}
           >
@@ -118,7 +118,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
           ))}
         </div>
       ) : (
-        <div className="flex max-w-3xl flex-col gap-8">
+        <div className="flex flex-col gap-8">
           {section === "recording" && (
             <RecordingSection s={settings} patch={patch} />
           )}
@@ -138,7 +138,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
           )}
         </div>
       )}
-    </>
+    </div>
   )
 }
 

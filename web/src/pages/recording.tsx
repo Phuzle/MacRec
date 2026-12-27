@@ -24,6 +24,7 @@ import { LogDialog } from "@/components/log-dialog"
 import { Facts, PageHeader } from "@/components/page"
 import { StatusChip } from "@/components/status-chip"
 import { TrimEditor } from "@/components/trim-editor"
+import { useBusy } from "@/lib/busy"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -150,6 +151,8 @@ function RecordingView({
   // real length once that is known).
   const [draft, setDraft] = React.useState<Trim | null>(null)
   const trimTouched = draft !== null
+  // An unsaved trim: "Open MacRec" opens a new tab instead of replacing this one.
+  useBusy(trimTouched)
   const trim = draft ?? saved
   const [profile, setProfile] = React.useState<ExportProfile>(defaultProfile)
   const [logOpen, setLogOpen] = React.useState(false)
@@ -707,6 +710,7 @@ function TitleEdit({
 }) {
   const [value, setValue] = React.useState(r.title)
   const [editing, setEditing] = React.useState(false)
+  useBusy(editing && value !== r.title)
   const shown = editing ? value : r.title
   return (
     <input

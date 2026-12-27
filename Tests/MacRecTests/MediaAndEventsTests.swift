@@ -154,6 +154,48 @@ import HTTPTypes
         #expect(!gotA.contains { $0.hasPrefix("event: mic\n") }, "others don't")
     }
 
+    @Test func navigateGoesToTheNewestPageOnly() async throws {
+        let hub = EventHub()
+        #expect(!hub.hasPage)
+        #expect(!hub.sendToNewestPage("navigate", P(a: 1, b: nil)), "no page: the app opens a new tab")
+        let (_, mic) = hub.subscribe(micPreview: true)
+        #expect(!hub.hasPage, "a mic-preview stream isn't a page")
+        let (_, old) = hub.subscribe()
+        try await Task.sleep(for: .milliseconds(5))
+        let (_, new) = hub.subscribe()
+        #expect(hub.sendToNewestPage("navigate", P(a: 2, b: nil)))
+        hub.finishAll()
+        var gotOld: [String] = []; for await m in old { gotOld.append(m) }
+        var gotNew: [String] = []; for await m in new { gotNew.append(m) }
+        var gotMic: [String] = []; for await m in mic { gotMic.append(m) }
+        #expect(gotNew.count == 1 && gotNew[0].hasPrefix("event: navigate\n"))
+        #expect(gotOld.isEmpty && gotMic.isEmpty)
+    }
+
+    @Test func busyPagesAreSkipped() async throws {
+        let hub = EventHub()
+        let (_, old) = hub.subscribe(page: "old")
+        try await Task.sleep(for: .milliseconds(5))
+        let (_, new) = hub.subscribe(page: "new")
+        hub.setBusy(page: "new", true)
+        #expect(hub.sendToNewestPage("navigate", P(a: 1, b: nil)), "the older idle tab gets it")
+        hub.setBusy(page: "old", true)
+        #expect(!hub.sendToNewestPage("navigate", P(a: 2, b: nil)), "all busy: the app opens a new tab")
+        hub.finishAll()
+        var gotOld: [String] = []; for await m in old { gotOld.append(m) }
+        var gotNew: [String] = []; for await m in new { gotNew.append(m) }
+        #expect(gotOld.count == 1 && gotNew.isEmpty)
+        #expect(EventHub.pageID("6F9619FF-8B86-D011-B42D-00C04FC964FF") != nil)
+        #expect(EventHub.pageID("a b") == nil && EventHub.pageID("") == nil && EventHub.pageID(nil) == nil)
+    }
+
+    @Test func browserTabScripts() {
+        #expect(BrowserTab.script(bundleID: "com.apple.Safari", origin: "http://127.0.0.1:7341")?.contains("set current tab of w to t") == true)
+        #expect(BrowserTab.script(bundleID: "com.google.Chrome", origin: "http://127.0.0.1:7341")?.contains("active tab index") == true)
+        #expect(BrowserTab.script(bundleID: "org.mozilla.firefox", origin: "x") == nil, "no tab scripting: just bring the app forward")
+        #expect(BrowserTab.script(bundleID: "com.apple.Safari", origin: "a\"b")?.contains("a\"b") == false, "quotes can't break the script")
+    }
+
     @Test func eventStreamResponse() async throws {
         let access = AccessControl(port: 7341, extraHosts: ["localhost"])
         let hub = EventHub()

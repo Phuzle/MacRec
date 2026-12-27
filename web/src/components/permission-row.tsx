@@ -50,7 +50,10 @@ export function askPermission(kind: PermissionKind) {
       v.openedSystemSettings
         ? {
             title: "Opened System Settings",
-            description: `Turn on MacRec under Privacy & Security › ${permissionText[kind].title}.`,
+            description:
+              kind === "screen"
+                ? "Turn on MacRec under Privacy & Security › Screen & System Audio Recording, then reopen MacRec. If it's already on, remove MacRec with −, add it again with +, and reopen MacRec."
+                : `Turn on MacRec under Privacy & Security › ${permissionText[kind].title}.`,
           }
         : null,
     error: `Could not ask for ${permissionText[kind].title}`,

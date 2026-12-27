@@ -46,6 +46,43 @@ final class RecorderController: ObservableObject {
     private var engineRef = RecordingEngine()
 
     var isActive: Bool { state != .idle }
+
+    // MARK: Devices, also mid-recording (the HUD's mic and camera menus)
+
+    /// The mic is silenced for now (mid-recording "Off"): the track keeps going, as silence.
+    @Published private(set) var micMuted = false
+    /// A recording that started without the mic has no mic track, so the mic can't be turned on until the next one.
+    var micTrackMissing: Bool { isActive && !engineRef.hasMicTrack }
+    var cameraShown: Bool { bubble.isShown }
+
+    /// Picks a microphone (nil: the system default). While recording it switches without stopping.
+    func chooseMic(_ id: String?) {
+        store.s.micDeviceId = id
+        if !isActive { store.s.recordMic = true; return }
+        guard engineRef.hasMicTrack else { return }
+        micMuted = false
+        engineRef.setMicMuted(false)
+        Task { do { try await engineRef.switchMicrophone(to: id) } catch { lastError = "Couldn't switch the microphone: \(error.localizedDescription)" } }
+    }
+
+    /// Mic off: the next recordings go without it; a running recording carries on in silence.
+    func micOff() {
+        if !isActive { store.s.recordMic = false; return }
+        micMuted = true
+        engineRef.setMicMuted(true)
+    }
+
+    /// Picks a camera for the bubble and shows it (also mid-recording, where the bubble is part of the picture).
+    func chooseCamera(_ id: String?) {
+        store.s.cameraDeviceId = id
+        store.s.cameraBubble = true
+        if isActive { Task { await bubble.show(deviceID: id); objectWillChange.send() } }
+    }
+
+    func cameraOff() {
+        store.s.cameraBubble = false
+        if isActive { bubble.hide(); objectWillChange.send() }
+    }
     /// The one timer format, shared by the menu bar, the menu and the HUD.
     var elapsedText: String { Self.format(elapsed) }
     static func format(_ seconds: TimeInterval) -> String {
@@ -123,7 +160,8 @@ final class RecorderController: ObservableObject {
             displayFrame = CGRect(x: d.frame.minX + p.rect.minX, y: d.frame.minY + p.rect.minY, width: p.rect.width, height: p.rect.height)
         }
 
-        if s.cameraBubble { await bubble.show() }
+        micMuted = false
+        if s.cameraBubble { await bubble.show(deviceID: s.cameraDeviceId) }
 
         // Countdown
         if s.countdown > 0 {

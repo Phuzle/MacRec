@@ -16,21 +16,23 @@ enum SSE {
 
 /// Fans events out to every open `/api/events` connection.
 final class EventHub: @unchecked Sendable {
-    struct Subscriber { let micPreview: Bool; let continuation: AsyncStream<String>.Continuation }
+    struct Subscriber { let micPreview: Bool; let page: String?; let since: Date; let continuation: AsyncStream<String>.Continuation }
 
     private let lock = NSLock()
     private var subscribers: [UUID: Subscriber] = [:]
     private var lastProgress: [String: Date] = [:]
+    /// Pages (by the id they connect with) that are in the middle of something: a dialog, an unsaved trim.
+    private var busyPages: Set<String> = []
     /// Called on any thread when the number of clients, or of mic-preview clients, changes.
     var onClientsChanged: (@Sendable (_ clients: Int, _ micPreview: Int) -> Void)?
 
     var clientCount: Int { lock.withLock { subscribers.count } }
 
-    func subscribe(micPreview: Bool = false) -> (UUID, AsyncStream<String>) {
+    func subscribe(micPreview: Bool = false, page: String? = nil) -> (UUID, AsyncStream<String>) {
         let id = UUID()
         let (stream, cont) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1000))
         let counts: (Int, Int) = lock.withLock {
-            subscribers[id] = Subscriber(micPreview: micPreview, continuation: cont)
+            subscribers[id] = Subscriber(micPreview: micPreview, page: page, since: Date(), continuation: cont)
             return (subscribers.count, subscribers.values.filter(\.micPreview).count)
         }
         cont.onTermination = { [weak self] _ in self?.unsubscribe(id) }
@@ -41,6 +43,7 @@ final class EventHub: @unchecked Sendable {
     func unsubscribe(_ id: UUID) {
         let removed: (Subscriber, Int, Int)? = lock.withLock {
             guard let s = subscribers.removeValue(forKey: id) else { return nil }
+            if let p = s.page, !subscribers.values.contains(where: { $0.page == p }) { busyPages.remove(p) }
             return (s, subscribers.count, subscribers.values.filter(\.micPreview).count)
         }
         guard let (s, clients, mic) = removed else { return }
@@ -56,6 +59,32 @@ final class EventHub: @unchecked Sendable {
     }
 
     func publish<T: Encodable>(_ event: String, _ payload: T) { send(raw: SSE.frame(event, payload)) }
+
+    /// Whether a page of the web UI is open (mic-preview streams don't count).
+    var hasPage: Bool { lock.withLock { subscribers.values.contains { !$0.micPreview } } }
+
+    /// A page id as the web UI makes it (`crypto.randomUUID()`), or nil.
+    static func pageID(_ s: Substring?) -> String? {
+        guard let s, (1...64).contains(s.count), s.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return nil }
+        return String(s)
+    }
+
+    func setBusy(page: String, _ busy: Bool) {
+        lock.withLock { if busy { busyPages.insert(page) } else { busyPages.remove(page) } }
+    }
+
+    /// Sends to the idle page that connected last, so "Open MacRec" reuses one tab instead of opening another.
+    /// Returns false when no page is open, or every open page is busy (then the app opens a new tab).
+    @discardableResult
+    func sendToNewestPage<T: Encodable>(_ event: String, _ payload: T) -> Bool {
+        let raw = SSE.frame(event, payload)
+        return lock.withLock {
+            let idle = subscribers.values.filter { !$0.micPreview && !($0.page.map(busyPages.contains) ?? false) }
+            guard let s = idle.max(by: { $0.since < $1.since }) else { return false }
+            s.continuation.yield(raw)
+            return true
+        }
+    }
 
     /// `progress` events: at most 4 a second per recording.
     func publishProgress(id: String, progress: Double, now: Date = Date()) {
@@ -75,8 +104,8 @@ final class EventHub: @unchecked Sendable {
     struct ProgressDTO: Encodable, Sendable { let id: String; let progress: Double }
 
     /// The response for `GET /api/events`: `hello` first, then whatever is published, plus a ping every 15 s.
-    func response(micPreview: Bool, hello: String) -> Response {
-        let (id, stream) = subscribe(micPreview: micPreview)
+    func response(micPreview: Bool, page: String? = nil, hello: String) -> Response {
+        let (id, stream) = subscribe(micPreview: micPreview, page: page)
         let headers: HTTPFields = [.contentType: "text/event-stream; charset=utf-8", .cacheControl: "no-store",
                                    .connection: "keep-alive", HTTPField.Name("X-Accel-Buffering")!: "no"]
         return Response(status: .ok, headers: headers, body: ResponseBody { [weak self] writer in

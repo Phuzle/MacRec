@@ -38,6 +38,41 @@ final class Clock: @unchecked Sendable {
         #expect(a.redeem(late) == nil)
     }
 
+    @Test func sessionsSurviveAnAppRestart() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("macrec-sessions-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = dir.appendingPathComponent("web-sessions.json")
+        let clock = Clock()
+        let first = AccessControl(port: 7341, store: store, now: { clock.now })
+        let s = try #require(first.redeem(first.makeToken()))
+        // A new instance (the app reopened) reads the same file.
+        let second = AccessControl(port: 7341, store: store, now: { clock.now })
+        #expect(second.isSession(s))
+        #expect(!second.isSession("made-up"))
+        // Only the hash is on disk, and only the owner can read it.
+        let text = try String(contentsOf: store, encoding: .utf8)
+        #expect(!text.contains(s))
+        #expect(text.contains(AccessControl.hash(s)))
+        let mode = try FileManager.default.attributesOfItem(atPath: store.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+    }
+
+    @Test func sessionsExpireThirtyDaysAfterLastUse() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("macrec-sessions-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = dir.appendingPathComponent("web-sessions.json")
+        let clock = Clock()
+        let a = AccessControl(port: 7341, store: store, now: { clock.now })
+        let s = try #require(a.redeem(a.makeToken()))
+        clock.advance(20 * 86400)
+        #expect(a.isSession(s), "used on day 20: lasts until day 50")
+        clock.advance(25 * 86400)
+        #expect(AccessControl(port: 7341, store: store, now: { clock.now }).isSession(s), "day 45, after a restart")
+        clock.advance(31 * 86400)
+        #expect(!a.isSession(s))
+        #expect(!AccessControl(port: 7341, store: store, now: { clock.now }).isSession(s))
+    }
+
     @Test func unknownSessionsAreRefused() {
         let a = AccessControl(port: 7341)
         #expect(!a.isSession(nil))
@@ -113,8 +148,8 @@ final class Clock: @unchecked Sendable {
             #expect(set.hasPrefix("macrec_session="))
             #expect(set.contains("HttpOnly"))
             #expect(set.contains("SameSite=Strict"))
+            #expect(set.contains("Max-Age=2592000"), "the cookie outlives a browser or app restart")
             #expect(set.contains("Path=/"))
-            #expect(!set.lowercased().contains("max-age") && !set.lowercased().contains("expires"), "session cookie")
             let value = String(set.split(separator: ";")[0])
 
             let ok = try await client.execute(uri: "/api/ping", method: .get, headers: [.cookie: value])

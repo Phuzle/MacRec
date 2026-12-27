@@ -969,7 +969,9 @@ function UploadsSection({ s, patch }: P) {
             <ToggleGroup
               type="single"
               variant="outline"
-              value={s.copyLinkFrom ?? "s3"}
+              // No choice saved: the app copies the first destination, which is
+              // Drive when both are on (AppSettings.linkToCopy).
+              value={s.copyLinkFrom ?? "drive"}
               onValueChange={(v) =>
                 v && patch({ copyLinkFrom: v as Destination })
               }

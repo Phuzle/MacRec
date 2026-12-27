@@ -16,6 +16,10 @@ v=${tag#v}
 publish=${2:-}
 [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a version: $tag" >&2; exit 1; }
 tap=${TAP_DIR:-../homebrew-tap}
+# The tag and the tap commit are public: sign them as the Phuzle identity, not the machine's git default.
+export GIT_AUTHOR_NAME=${RELEASE_GIT_NAME:-Shivam Dewangan}
+export GIT_AUTHOR_EMAIL=${RELEASE_GIT_EMAIL:-110464857+shivamdevs@users.noreply.github.com}
+export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
 
 if [ "$publish" = "--publish" ]; then
   [ -z "$(git status --porcelain)" ] || { echo "commit your changes first" >&2; exit 1; }

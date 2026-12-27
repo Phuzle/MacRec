@@ -1,23 +1,28 @@
 #!/bin/bash
 # Builds MacRec.app (sideload-ready). Usage: scripts/build.sh [--run]
 #
-# Signing, so macOS keeps Screen Recording, mic and camera grants across rebuilds:
-#   SIGN_ID="Some Identity"  sign with that identity (SIGN_ID=- forces an ad hoc signature)
-#   otherwise                "Paired Local Signing" if it is in the keychain, else ad hoc
+# Signing, so macOS keeps Screen Recording, mic and camera grants across rebuilds
+# (README "Signing" says how to make a certificate):
+#   SIGN_ID="Some Identity"   sign with that identity; SIGN_ID=- forces an ad hoc signature
+#   .signing-identity         otherwise, the identity named on its first line (gitignored, per Mac)
+#   neither                   ad hoc, with a note
 # VERSION=1.2.3 stamps CFBundleShortVersionString, UNIVERSAL=1 builds arm64 + x86_64
 # (scripts/release.sh sets both).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DEFAULT_SIGN_ID="Paired Local Signing"
-if [ -n "${SIGN_ID:-}" ]; then
-  ID="$SIGN_ID"
-elif security find-identity -v -p codesigning 2>/dev/null | grep -qF "\"$DEFAULT_SIGN_ID\""; then
-  ID="$DEFAULT_SIGN_ID"
-else
+ID="${SIGN_ID:-}"
+if [ -z "$ID" ] && [ -f .signing-identity ]; then
+  ID="$(head -n 1 .signing-identity | tr -d '\r')"
+fi
+if [ -z "$ID" ]; then
   ID="-"
-  echo "note: no \"$DEFAULT_SIGN_ID\" certificate in the keychain and SIGN_ID isn't set, so signing ad hoc." >&2
+  echo "note: SIGN_ID isn't set and there's no .signing-identity file, so signing ad hoc." >&2
   echo "      macOS will ask again for Screen Recording, mic and camera access after each rebuild." >&2
+elif [ "$ID" != "-" ] && ! security find-identity -p codesigning 2>/dev/null | grep -qF "\"$ID\""; then
+  echo "error: no code-signing identity \"$ID\" in the keychain." >&2
+  echo "       Create one (README, \"Signing\"), fix .signing-identity, or use SIGN_ID=- for ad hoc." >&2
+  exit 1
 fi
 
 ARCH_FLAGS=()
@@ -33,6 +38,7 @@ if [ -n "${VERSION:-}" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION#v}" "$APP/Contents/Info.plist"
 fi
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
+cp Resources/rnnoise/*.rnnn "$APP/Contents/Resources/"   # default denoise model (README, "Credits")
 codesign --force --deep --sign "$ID" --entitlements Resources/MacRec.entitlements "$APP"
 if [ "$ID" = "-" ]; then echo "Built $APP (ad hoc signed)"; else echo "Built $APP (signed by \"$ID\")"; fi
 [ "${1:-}" = "--run" ] && open "$APP"

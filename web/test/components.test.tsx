@@ -15,6 +15,7 @@ import { LiveProvider, useLive, type SourceFactory } from "@/lib/use-live"
 import { plainError } from "@/lib/library"
 import { isBusy } from "@/lib/busy"
 import { WelcomePage } from "@/pages/welcome"
+import { useSettings } from "@/lib/use-settings"
 import { rec, recorder } from "./fixtures"
 
 function actions(): CardActions {
@@ -516,5 +517,65 @@ describe("WelcomePage test recording", () => {
     expect(screen.queryByRole("button", { name: /^stop$/i })).toBeNull()
     expect(isBusy()).toBe(false)
     vi.unstubAllGlobals()
+  })
+})
+
+describe("useSettings", () => {
+  it("puts back only the refused change, not one saved meanwhile", async () => {
+    let server = { fps: 30, countdown: 3 }
+    let release: (() => void) | undefined
+    setFetch(async (url: string, init?: RequestInit) => {
+      if (url === "/api/library")
+        return new Response(JSON.stringify({ items: [] }))
+      if (url === "/api/settings" && init?.method === "PATCH") {
+        const p = JSON.parse(String(init.body)) as Record<string, number>
+        if ("fps" in p) {
+          // The fps change waits, then is refused.
+          await new Promise<void>((r) => (release = r))
+          return new Response(
+            JSON.stringify({ error: { code: "bad_request", message: "no" } }),
+            { status: 400 }
+          )
+        }
+        server = { ...server, ...p }
+        return new Response(JSON.stringify(server))
+      }
+      if (url === "/api/settings") return new Response(JSON.stringify(server))
+      return new Response("{}")
+    })
+    const { factory, emit } = fakeSource()
+    let patch: ReturnType<typeof useSettings>["patch"] | undefined
+    function Probe() {
+      const st = useSettings()
+      patch = st.patch
+      return (
+        <span data-testid="s">
+          {st.settings ? `${st.settings.fps}/${st.settings.countdown}` : "-"}
+        </span>
+      )
+    }
+    render(
+      <LiveProvider factory={factory}>
+        <Probe />
+      </LiveProvider>
+    )
+    emit("hello", { state: recorder(), permissions: null })
+    await waitFor(() =>
+      expect(screen.getByTestId("s")).toHaveTextContent("30/3")
+    )
+    let fps: Promise<boolean> | undefined
+    act(() => {
+      fps = patch!({ fps: 60 })
+    })
+    await act(() => patch!({ countdown: 5 }))
+    // The app's answer to the countdown change: fps isn't saved yet.
+    expect(screen.getByTestId("s")).toHaveTextContent("30/5")
+    await act(async () => {
+      release!()
+      await fps
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId("s")).toHaveTextContent("30/5")
+    )
   })
 })

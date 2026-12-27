@@ -19,6 +19,16 @@ import {
 } from "@/components/permission-row"
 import { ShortcutInput } from "@/components/shortcut-input"
 import { StorageSummary } from "@/components/storage-summary"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -367,7 +377,14 @@ function RecordingSection({ s, patch }: P) {
 function AudioSection({ s, patch }: P) {
   const sources = useFetch(() => api.sources())
   const [testing, setTesting] = React.useState(false)
-  const level = useMicPreview(testing)
+  // Turning the mic off (here or from the menu bar) ends a test, so the mic
+  // isn't left open with a disabled Stop button.
+  const [micWasOn, setMicWasOn] = React.useState(s.recordMic)
+  if (s.recordMic !== micWasOn) {
+    setMicWasOn(s.recordMic)
+    if (!s.recordMic) setTesting(false)
+  }
+  const level = useMicPreview(testing && s.recordMic)
   const mics = sources.data?.mics ?? []
   return (
     <>
@@ -676,9 +693,11 @@ function SecretSetting({
 }: {
   isSet: boolean
   label: string
-  onSave: (v: string) => Promise<unknown>
+  // Resolves true when the app saved it.
+  onSave: (v: string) => Promise<boolean>
 }) {
   const [v, setV] = React.useState("")
+  const [confirmRemove, setConfirmRemove] = React.useState(false)
   const [editing, setEditing] = React.useState(!isSet)
   const [was, setWas] = React.useState(isSet)
   if (isSet !== was) {
@@ -695,9 +714,33 @@ function SecretSetting({
         <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
           Replace
         </Button>
-        <Button variant="ghost" size="sm" onClick={() => onSave("")}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setConfirmRemove(true)}
+        >
           Remove
         </Button>
+        <AlertDialog open={confirmRemove} onOpenChange={setConfirmRemove}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Remove this secret?</AlertDialogTitle>
+              <AlertDialogDescription>
+                “{label}” is deleted from the Keychain. Uploads to this
+                destination stop working until you enter it again.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep it</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                onClick={() => void onSave("")}
+              >
+                Remove
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </>
     )
   return (
@@ -706,8 +749,8 @@ function SecretSetting({
       onSubmit={async (e) => {
         e.preventDefault()
         if (!v) return
-        await onSave(v)
-        setV("")
+        // Keep what was typed if the app refused it, so it can be retried.
+        if (await onSave(v)) setV("")
       }}
     >
       <Input
@@ -741,6 +784,7 @@ function UploadsSection({ s, patch }: P) {
     const v = await run(fn, { success: ok, error: "Could not save the secret" })
     if (v && settings)
       putSettings({ ...settings, secrets: { ...settings.secrets, ...v } })
+    return !!v
   }
   return (
     <>

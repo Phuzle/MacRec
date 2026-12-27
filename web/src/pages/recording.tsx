@@ -52,13 +52,14 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   api,
+  ApiError,
   isBusy,
   type Destination,
   type ExportProfile,
   type Recording,
   type Trim,
 } from "@/lib/api"
-import { run } from "@/lib/actions"
+import { errorText, run } from "@/lib/actions"
 import { bytes, duration as durationText, when } from "@/lib/format"
 import { profiles } from "@/lib/options"
 import { Link, navigate } from "@/lib/router"
@@ -74,7 +75,15 @@ import { cn } from "@/lib/utils"
 export function RecordingPage({ id }: { id: string }) {
   const { items, settings, put } = useLive()
   const r = items?.find((x) => x.id === id)
-  const [missing, setMissing] = React.useState(false)
+  // Why the lookup below failed, for this id only: "gone" is a 404; anything
+  // else (the app not answering, an error) can be tried again.
+  const [failed, setFailed] = React.useState<{
+    id: string
+    gone: boolean
+    message: string
+  } | null>(null)
+  const [attempt, setAttempt] = React.useState(0)
+  const failure = failed?.id === id ? failed : null
 
   // A recording the list doesn't have (yet): ask for it alone.
   React.useEffect(() => {
@@ -82,25 +91,49 @@ export function RecordingPage({ id }: { id: string }) {
     let live = true
     api.recording(id).then(
       (x) => live && put(x),
-      () => live && setMissing(true)
+      (e: unknown) =>
+        live &&
+        setFailed({
+          id,
+          gone: e instanceof ApiError && e.status === 404,
+          message: errorText(e).title,
+        })
     )
     return () => {
       live = false
     }
-  }, [id, items, r, put])
+  }, [id, items, r, put, attempt])
 
   if (!r)
-    return missing ? (
+    return failure ? (
       <Empty className="border">
         <EmptyHeader>
-          <EmptyTitle>This recording is gone</EmptyTitle>
+          <EmptyTitle>
+            {failure.gone
+              ? "This recording is gone"
+              : "Couldn't load this recording"}
+          </EmptyTitle>
           <EmptyDescription>
-            It was deleted, or the link is wrong.
+            {failure.gone
+              ? "It was deleted, or the link is wrong."
+              : failure.message}
           </EmptyDescription>
         </EmptyHeader>
-        <Button variant="outline" asChild>
-          <Link href="/">Back to the library</Link>
-        </Button>
+        <div className="flex gap-2">
+          {!failure.gone && (
+            <Button
+              onClick={() => {
+                setFailed(null)
+                setAttempt((n) => n + 1)
+              }}
+            >
+              Try again
+            </Button>
+          )}
+          <Button variant="outline" asChild>
+            <Link href="/">Back to the library</Link>
+          </Button>
+        </div>
       </Empty>
     ) : (
       <div className="flex flex-col gap-4">

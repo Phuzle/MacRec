@@ -35,7 +35,20 @@ export async function copyText(
 // useRecordingActions: what can be done to a recording, each with feedback
 // within a moment (a toast), and the answer put into the list at once.
 export function useRecordingActions() {
-  const { put } = useLive()
+  const { put, items } = useLive()
+  // The list as it is now, for undoing a failed change: putting back the
+  // whole old recording would also undo newer status and progress.
+  const current = React.useRef(items)
+  React.useLayoutEffect(() => {
+    current.current = items
+  })
+  const undo = React.useCallback(
+    (r: Recording, field: Partial<Recording>) => {
+      const now = current.current?.find((x) => x.id === r.id) ?? r
+      put({ ...now, ...field })
+    },
+    [put]
+  )
   return React.useMemo(
     () => ({
       copyLink: async (r: Recording) => {
@@ -99,7 +112,8 @@ export function useRecordingActions() {
               : "Could not star it",
           }
         )
-        put(v ?? r)
+        if (v) put(v)
+        else undo(r, { starred: r.starred })
       },
       rename: async (r: Recording, title: string) => {
         const t = title.trim()
@@ -109,7 +123,8 @@ export function useRecordingActions() {
           success: "Renamed",
           error: "Could not rename it",
         })
-        put(v ?? r)
+        if (v) put(v)
+        else undo(r, { title: r.title })
       },
       deleteCloud: async (r: Recording) => {
         const v = await run(() => api.deleteCloud(r.id), {
@@ -132,6 +147,6 @@ export function useRecordingActions() {
         return !!ok
       },
     }),
-    [put]
+    [put, undo]
   )
 }

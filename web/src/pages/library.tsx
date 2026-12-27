@@ -34,6 +34,13 @@ export function LibraryPage() {
   const filter = asFilter(useSearchParam("filter"))
   const urlQuery = useSearchParam("q") ?? ""
   const [query, setQuery] = React.useState(urlQuery)
+  // The address changed by itself (a header link, Back): the box follows it.
+  // The box's own writes (below) match the query, so they change nothing.
+  const [seenUrlQuery, setSeenUrlQuery] = React.useState(urlQuery)
+  if (urlQuery !== seenUrlQuery) {
+    setSeenUrlQuery(urlQuery)
+    if (urlQuery !== query) setQuery(urlQuery)
+  }
   const deferred = React.useDeferredValue(query)
   const actions = useRecordingActions()
   const [deleting, setDeleting] = React.useState<Recording | null>(null)

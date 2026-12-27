@@ -23,7 +23,16 @@ export function useSettings() {
         if (opts.success) toast.success(opts.success)
         return true
       } catch (e) {
-        if (before) putSettings(before)
+        // Put back only what this patch changed: another change saved in the
+        // meantime stays. Then read the settings again to be sure.
+        const now = latest.current
+        if (before && now) {
+          const undo = Object.fromEntries(
+            Object.keys(p).map((k) => [k, before[k as keyof Settings]])
+          )
+          putSettings({ ...now, ...undo } as Settings)
+        }
+        api.settings().then(putSettings, () => {})
         const t = errorText(e)
         toast.error("Could not save that setting", {
           description: t.description ? `${t.title} ${t.description}` : t.title,

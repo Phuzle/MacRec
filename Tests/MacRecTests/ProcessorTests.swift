@@ -125,6 +125,52 @@ import Testing
         #expect(parts.last == "[mcat]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[aout]")
     }
 
+    @Test func separateTracksWhenNotMixing() throws {
+        let s = Self.settings { $0.mixToSingleTrack = false }
+        let g = try #require(Processor.filterGraph(hasSystem: true, hasMic: true, s: s))
+        #expect(g.maps == ["[aout]", "[asys]"], "voice first, then the system audio")
+        let parts = g.graph.components(separatedBy: ";")
+        #expect(parts.contains("[mic]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[aout]"))
+        #expect(parts.contains("[sys]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[asys]"))
+        #expect(!g.graph.contains("sidechaincompress") && !g.graph.contains("amix"), "no ducking or mixing")
+        #expect(Processor.audioTrackMetadata(g.maps) == ["-metadata:s:a:0", "title=Voice", "-metadata:s:a:0", "handler_name=Voice",
+                                                         "-metadata:s:a:1", "title=System audio", "-metadata:s:a:1", "handler_name=System audio"])
+        #expect(Processor.audioTrackMetadata(["[aout]"]).isEmpty)
+
+        // Without loudness normalizing, each track is left at its level.
+        let quiet = try #require(Processor.filterGraph(hasSystem: true, hasMic: true, s: Self.settings {
+            $0.mixToSingleTrack = false; $0.normalizeLoudness = false
+        }))
+        #expect(quiet.graph.hasSuffix("[sys]anull,aformat=channel_layouts=stereo[asys]"))
+
+        // With one source there is one track, whatever the setting.
+        let one = try #require(Processor.filterGraph(hasSystem: false, hasMic: true, s: s))
+        #expect(one.maps == ["[aout]"])
+    }
+
+    @Test func silenceTrimCutsBothSeparateTracks() throws {
+        let segs = [Processor.Segment(start: 0, end: 3), Processor.Segment(start: 6, end: 20)]
+        let g = try #require(Processor.filterGraph(hasSystem: true, hasMic: true, s: Self.settings { $0.mixToSingleTrack = false },
+                                                   segments: segs))
+        #expect(g.maps == ["[vout]", "[aout]", "[asys]"])
+        let parts = g.graph.components(separatedBy: ";")
+        #expect(parts.contains("[v0c][m0c][s0c][v1c][m1c][s1c]concat=n=2:v=1:a=2[vcat][mcat][scat]"))
+        #expect(parts.contains("[mcat]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[aout]"))
+        #expect(parts.contains("[scat]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[asys]"))
+    }
+
+    @Test func exportArgsNameTheSeparateTracks() {
+        let s = Self.settings { $0.mixToSingleTrack = false }
+        for segs in [nil, [Processor.Segment(start: 1, end: 9)]] {
+            let a = Processor.exportArgs(rec: Self.recording(), s: s, segments: segs, output: "out.mp4").args
+            let maps = a.indices.filter { a[$0] == "-map" }.map { a[$0 + 1] }
+            #expect(maps.suffix(2) == ["[aout]", "[asys]"])
+            #expect(a.contains("handler_name=Voice") && a.contains("handler_name=System audio"))
+        }
+        let mixed = Processor.exportArgs(rec: Self.recording(), s: Self.settings(), output: "out.mp4").args
+        #expect(!mixed.contains("handler_name=Voice"))
+    }
+
     static func recording(mic: Bool = true, system: Bool = true, trim: (Double?, Double?) = (nil, nil)) -> Recording {
         var r = Recording(title: "t", folder: "f", rawFile: "raw.mov")
         r.base = "/tmp/macrec"; r.duration = 20; r.hasMic = mic; r.hasSystem = system

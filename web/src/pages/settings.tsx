@@ -519,7 +519,7 @@ function AudioSection({ s, patch }: P) {
           patch={patch}
           k="mixToSingleTrack"
           label="Mix into one track"
-          description="Off keeps the mic and system audio apart in the export."
+          description="Off exports your voice and the system audio as two tracks."
         />
       </Section>
     </>

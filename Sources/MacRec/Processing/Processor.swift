@@ -69,6 +69,8 @@ struct Processor {
     }
 
     /// The ffmpeg -filter_complex graph and the `-map`s for its outputs, in order. Exposed for tests.
+    /// With both mic and system audio, the audio is one mixed track (`[aout]`, the voice ducking the system audio), or with
+    /// "Mix into one track" off two tracks: `[aout]` the voice and `[asys]` the system audio.
     /// - segments: the parts of the source to keep ("Trim long silences"). Then the video goes through the graph too: the same
     ///   segments are cut from the video and every audio track and joined with concat, which keeps them in sync, and `videoFilter`
     ///   (the profile's scale) is applied after the join. The first map is then `[vout]`. Without segments the graph is audio only.
@@ -111,7 +113,12 @@ struct Processor {
         // All-NaN samples inside the chain crash ffmpeg, so the debug injection goes last, where the encoder reports it as arnndn's did.
         let nan = injectNaN && !skipRnnoise && hasMic && rnnoiseModel(s) != nil ? ",aeval=exprs=0/0:c=same" : ""
         let norm = s.normalizeLoudness ? ",loudnorm=I=-16:TP=-1.5:LRA=11" : ""
-        if let m = mic, let y = sys {
+        if let m = mic, let y = sys, !s.mixToSingleTrack {
+            // "Mix into one track" off: two tracks, the cleaned voice first, then the system audio, each normalized on its own.
+            chains.append("\(m)anull\(norm),aformat=channel_layouts=stereo\(nan)[aout]")
+            chains.append("\(y)anull\(norm),aformat=channel_layouts=stereo[asys]")
+            maps += ["[aout]", "[asys]"]
+        } else if let m = mic, let y = sys {
             // Duck system audio under the voice so speech stays intelligible.
             chains.append("\(m)asplit=2[micA][micB]")
             chains.append("\(y)[micA]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=300[sysd]")
@@ -125,6 +132,14 @@ struct Processor {
     }
 
     private static func fmt(_ t: Double) -> String { String(format: "%.3f", t) }
+
+    /// Names for the audio tracks of the export, so players and editors can tell them apart. Only when there are two.
+    static func audioTrackMetadata(_ audioMaps: [String]) -> [String] {
+        guard audioMaps == ["[aout]", "[asys]"] else { return [] }
+        return [("0", "Voice"), ("1", "System audio")].flatMap { i, name in
+            ["-metadata:s:a:\(i)", "title=\(name)", "-metadata:s:a:\(i)", "handler_name=\(name)"]
+        }
+    }
 
     // MARK: Trim long silences
 
@@ -296,14 +311,14 @@ struct Processor {
                                                     videoFilter: videoFilter(s.exportProfile), videoFPS: s.fps, segments: segs,
                                                     skipRnnoise: skipRnnoise, injectNaN: injectNaN) {
             args += ["-filter_complex", g.graph] + g.maps.flatMap { ["-map", $0] } + videoCodecArgs(s.exportProfile)
-            if g.maps.count > 1 { args += audio }
+            if g.maps.count > 1 { args += audio + audioTrackMetadata(Array(g.maps.dropFirst())) }
             outDur = segs.reduce(0) { $0 + $1.length }
         } else {
             args += videoArgs(s.exportProfile)
             args += ["-map", videoSource == nil ? "0:v:0" : "1:v:0"]
             if let g = filterGraph(hasSystem: rec.hasSystem, hasMic: rec.hasMic, s: s, micInput: micLabel,
                                    skipRnnoise: skipRnnoise, injectNaN: injectNaN) {
-                args += ["-filter_complex", g.graph] + g.maps.flatMap { ["-map", $0] } + audio
+                args += ["-filter_complex", g.graph] + g.maps.flatMap { ["-map", $0] } + audio + audioTrackMetadata(g.maps)
             }
             if let a = rec.trimStart, a > 0 { args += ["-ss", fmt(a)]; outDur -= a }
             if let b = rec.trimEnd, b > 0, b < rec.duration { args += ["-to", fmt(b)]; outDur = b - (rec.trimStart ?? 0) }

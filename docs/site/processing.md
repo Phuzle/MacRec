@@ -17,7 +17,7 @@ The export runs these steps in order. Most of them can be turned off in [Setting
 2. **Echo cancellation**, if the recording has both system audio and a mic.
 3. **Audio cleanup** of each track.
 4. **Silence trim**, if it is on: long pauses are cut from the video and the audio together.
-5. **Mix**: the system audio is turned down while you speak, then both tracks become one.
+5. **Mix**: the system audio is turned down while you speak, then both tracks become one. With **Mix into one track** off, they stay [two tracks](#one-track-or-two).
 6. **Loudness** to a standard level.
 7. **Export** to the chosen profile, with any trim you set.
 
@@ -70,6 +70,14 @@ To try it, turn on **RNNoise (experimental)** in [Settings › Audio](settings.m
 **Even loudness** (on by default) brings the audio to −16 LUFS, the level most podcast and video sites use, with peaks below −1.5 dB. Recordings then sound equally loud, whatever your mic gain was.
 
 **Trim long silences** (off by default) cuts pauses longer than 1.5 seconds, where your voice and the system audio both stay below −45 dB. The same parts are cut from the video and from every audio track, so sound and picture stay in sync. A pause keeps 0.3 seconds on each side, so words aren't clipped. Only pauses inside the [trim](#trim) are cut, and if there are no long pauses the export is the same as with it off. `process.log` says how much was kept.
+
+## One track or two
+
+When a recording has both your mic and system audio, the export has one audio track by default: your voice with the system audio mixed in and turned down while you speak.
+
+Turn off **Mix into one track** in [Settings › Audio](settings.md#audio) to keep them apart. The export then has two audio tracks, **Voice** (the cleaned mic) first and **System audio** second, without the turning down. Each one is brought to the loudness level on its own, and silence trim cuts both the same way. Video editors show both tracks; most players play only the first, your voice.
+
+A recording with only one of the two always has one track.
 
 ## Export profiles
 

@@ -1,13 +1,24 @@
 # MacRec
 
-Native macOS screen recorder (SwiftUI + ScreenCaptureKit). Sideload-only for now.
+Native macOS screen recorder (ScreenCaptureKit). It lives in the menu bar. Its pages (Library, Recording, Settings and Welcome) are a web UI that the app serves on `127.0.0.1` and opens in your browser, already signed in. Sideload-only for now.
 
 ## Build & run
 ```bash
 scripts/build.sh --run     # builds build/MacRec.app, signs it and launches it
 ```
-Requires macOS 15+, Xcode toolchain, and `brew install ffmpeg` (post-processing).
-First recording: grant **Screen & System Audio Recording** and **Microphone** to MacRec in System Settings, then relaunch.
+Requires:
+- macOS 15 or later and the Xcode toolchain
+- [bun](https://bun.sh), which builds the web UI in `web/` (`brew install oven-sh/bun/bun`)
+- `brew install ffmpeg`, for post-processing
+
+On first launch the Welcome page opens in your browser and walks you through the permissions. MacRec needs **Screen & System Audio Recording** and **Microphone**. After granting Screen Recording, relaunch MacRec.
+
+### Development
+- **The web UI on its own:** `cd web && bun install && bun run dev` runs it against a mock API. [`web/README.md`](web/README.md) has the rest.
+- **Against a running build:** start the app from a terminal with `MACREC_WEB_DIR=<path to web/dist>` to serve a fresh web build without rebuilding the app. `--print-web-url` prints a sign-in link.
+- **Separate settings:** `MACREC_PROFILE=<name>` keeps settings, the library and Keychain secrets apart from your real ones.
+
+The full list is in [`docs/api.md`](docs/api.md) (Access and Development).
 
 ### Signing
 macOS ties those grants to the app's signature. Sign every build with the same certificate and they survive rebuilds:
@@ -45,19 +56,26 @@ GH_TOKEN=$(gh auth token -u shivamdevs) scripts/release.sh v0.1.0 --publish
 ## Features
 - Display / window / region capture at native Retina pixels, optional downscale (4K/1440p/1080p), 30/60 fps, HEVC or H.264 (hardware)
 - System audio + microphone as **separate tracks** (meeting-friendly), pause/resume, countdown, floating HUD hidden from the recording
-- Camera bubble (included in display/region captures), global hotkeys ⌘⇧R / ⌘⇧P
+- Camera bubble (included in display/region captures), global hotkeys (⌘⇧R / ⌘⇧P by default; change them in Settings → Shortcuts)
 - Crash-safe fragmented recording; cursor + click sidecar (`cursor.json`)
 - **Auto-zoom**: smooth click-driven zoom that follows the cursor, click ripple, constant-frame-rate render (CoreImage, GPU). Dev check: `MacRec --render-zoom raw.mov cursor.json out.mov`
 - **Echo cancellation** (no headphones): GCC-PHAT delay detection + partitioned-block adaptive filter against the system-audio track; auto-skipped when no echo is found. Dev checks: `MacRec --aec-selftest <dir>`
 - Post-process (ffmpeg): per-track denoise (RNNoise model bundled; a model path in Settings overrides it)/gate/compress/EQ, voice-priority ducking of system audio, EBU R128 loudness (−16 LUFS), optional silence trim, export profiles (Share/Web/Archive)
 - Upload: S3-compatible (AWS, R2, B2, MinIO — multipart, SigV4, presigned or public links) and Google Drive (OAuth PKCE, resumable)
-- Library with progress, copy link, re-export, re-upload
+- Library in the browser: progress, playback, trim, copy link, re-export, re-upload, stream from the cloud
 
 ## Chrome extension
 `extension/` → chrome://extensions → Developer mode → Load unpacked. Records tab/window/screen with mic mix, browser noise suppression, optional S3 upload.
 
 ## Layout
-`Capture/` engine, `Processing/` ffmpeg + job pipeline, `Upload/` S3 + Drive, `Store/` settings + library, `UI/` views.
+- `Sources/MacRec/`:
+  - `Capture/`: recording engine, permissions, devices, hotkeys
+  - `Processing/`: ffmpeg and the job pipeline
+  - `Upload/`: S3 and Drive
+  - `Store/`: settings, library and Keychain
+  - `Server/`: the local web server and API ([`docs/api.md`](docs/api.md))
+  - `UI/`: the menu bar menu, the recording HUD, and `AppRouter`, which opens pages in the browser
+- `web/`: the web UI (React, Vite, bun). `scripts/build.sh` builds it into `MacRec.app/Contents/Resources/web`.
 
 ## Credits
 `Resources/rnnoise/sh.rnnn` is the "somnolent-hogwash" RNNoise model (speech, recording-environment noise) from [GregorR/rnnoise-models](https://github.com/GregorR/rnnoise-models/tree/3eee541a283fd3b8f81b85b1748e3b9ccbefa04d/somnolent-hogwash-2018-09-01) (sha256 `70bb6685eb0c2a1d18e2918dca3fbfbd39317010b1802eb1b6ea73a92f3fdec0`). Its README says the models aren't creative works and so aren't subject to copyright. ffmpeg's `arnndn` filter runs it.

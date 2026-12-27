@@ -44,11 +44,11 @@ enum AECSelfTest {
         print(String(format: "double-talk: near/echo before=%.1f dB  near/error after=%.1f dB", 10 * log10(nearE / echoE), 10 * log10(nearE / max(residE, 1e-12))))
     }
 
-    /// MacRec --process-test <folderName>   (folder under ~/Movies/MacRec containing raw.mov with system+mic tracks)
+    /// MacRec --process-test <folderName>   (a folder in the recordings folder, containing raw.mov with system+mic tracks)
     /// MACREC_RNNOISE=1 turns RNNoise on; MACREC_RNNOISE_MODEL=<path.rnnn> sets the model (needed outside the app bundle).
     static func processTest(folder: String) async {
         var rec = Recording(title: "t", folder: folder, rawFile: "raw.mov", duration: 24)
-        rec.hasSystem = true; rec.hasMic = true
+        rec.hasSystem = true; rec.hasMic = true; rec.base = Paths.recordings.path
         var st = AppSettings(); st.autoZoom = false
         let env = ProcessInfo.processInfo.environment
         st.rnnoiseEnabled = env["MACREC_RNNOISE"] == "1"

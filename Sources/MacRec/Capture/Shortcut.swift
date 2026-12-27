@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Carbon.HIToolbox
 
 /// A global shortcut written as `cmd+shift+r`: modifiers (cmd, shift, opt, ctrl) then one key.
@@ -30,6 +30,18 @@ struct Shortcut: Equatable, Sendable {
         (ctrl ? "⌃" : "") + (opt ? "⌥" : "") + (shift ? "⇧" : "") + (cmd ? "⌘" : "") + (key.count == 1 ? key.uppercased() : key.capitalized)
     }
     var keyCode: Int { Self.keyCodes[key]! }
+    /// For `NSMenuItem.keyEquivalent`: the character itself, a space, or the function-key character.
+    var menuKeyEquivalent: String {
+        if key == "space" { return " " }
+        if key.count > 1, key.hasPrefix("f"), let n = Int(key.dropFirst()), let u = UnicodeScalar(NSF1FunctionKey + n - 1) { return String(Character(u)) }
+        return key
+    }
+    /// For `NSMenuItem.keyEquivalentModifierMask`.
+    var menuModifiers: NSEvent.ModifierFlags {
+        var m: NSEvent.ModifierFlags = []
+        if cmd { m.insert(.command) }; if shift { m.insert(.shift) }; if opt { m.insert(.option) }; if ctrl { m.insert(.control) }
+        return m
+    }
     var carbonModifiers: Int { (cmd ? cmdKey : 0) | (shift ? shiftKey : 0) | (opt ? optionKey : 0) | (ctrl ? controlKey : 0) }
 
     static let keyCodes: [String: Int] = {

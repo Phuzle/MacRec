@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import AppKit
 @testable import MacRec
 
 @Suite struct SettingsMappingTests {
@@ -129,5 +130,19 @@ import Testing
         #expect(s.carbonModifiers != 0)
         #expect(Shortcut("ctrl+opt+f12")?.display == "⌃⌥F12")
         for bad in ["", "r", "shift+r", "cmd+cmd+r", "cmd+hyper+r", "cmd+shift+enter", "cmd+", "+r"] { #expect(Shortcut(bad) == nil, "\(bad)") }
+    }
+
+    /// What the menu bar menu shows on its items.
+    @Test func menuKeyEquivalents() throws {
+        let r = try #require(Shortcut("cmd+shift+r"))
+        #expect(r.menuKeyEquivalent == "r" && r.menuModifiers == [.command, .shift])
+        let f = try #require(Shortcut("ctrl+opt+f12"))
+        #expect(f.menuKeyEquivalent == String(Character(UnicodeScalar(NSF12FunctionKey)!)))
+        #expect(f.menuModifiers == [.control, .option])
+        #expect(Shortcut("opt+space")?.menuKeyEquivalent == " ")
+        #expect(Shortcut("cmd+/")?.menuKeyEquivalent == "/")
+        // Settings with no shortcut saved use the defaults the menu used to hard-code.
+        let d = AppSettings()
+        #expect(d.recordShortcut.display == "⇧⌘R" && d.pauseShortcut.display == "⇧⌘P")
     }
 }

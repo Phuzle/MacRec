@@ -8,7 +8,7 @@ enum Perm: String { case granted = "Granted", denied = "Denied", unknown = "Not 
     var slug: String { switch self { case .granted: "granted"; case .denied: "denied"; case .unknown: "unknown" } }
 }
 
-/// Screen, microphone and camera access: reading it and asking for it. Settings, onboarding and the API share this.
+/// Screen, microphone and camera access: reading it and asking for it. The API (Settings and Welcome in the web UI) uses this.
 @MainActor
 enum Permissions {
     enum Kind: String, CaseIterable { case screen, microphone, camera }
@@ -18,7 +18,7 @@ enum Permissions {
 
     static var current: Snapshot {
         func av(_ s: AVAuthorizationStatus) -> Perm { s == .authorized ? .granted : (s == .notDetermined ? .unknown : .denied) }
-        let screen: Perm = ScreenPermission.granted ? .granted : (UserDefaults.standard.bool(forKey: askedScreenKey) ? .denied : .unknown)
+        let screen: Perm = ScreenPermission.granted ? .granted : (Profile.defaults.bool(forKey: askedScreenKey) ? .denied : .unknown)
         return Snapshot(screen: screen, microphone: av(AVCaptureDevice.authorizationStatus(for: .audio)),
                         camera: av(AVCaptureDevice.authorizationStatus(for: .video)))
     }
@@ -32,7 +32,7 @@ enum Permissions {
         case .screen:
             if now.screen == .granted { return false }
             if now.screen == .unknown {
-                UserDefaults.standard.set(true, forKey: askedScreenKey)
+                Profile.defaults.set(true, forKey: askedScreenKey)
                 if CGRequestScreenCaptureAccess() { return false }
             }
             openSettings(.screen); return true

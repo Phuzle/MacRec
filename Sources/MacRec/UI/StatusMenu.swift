@@ -33,6 +33,9 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
         item.menu = menu
+        // AppKit keeps the item's position and visibility in the app's own defaults under this name, which
+        // no suite can redirect; a profile gets its own name so a test run never moves the real app's icon.
+        if let p = Profile.name { item.autosaveName = "MacRec-\(p)" }
         item.button?.imagePosition = .imageLeading
         item.button?.setAccessibilityLabel("MacRec")
         updateButton()
@@ -178,22 +181,22 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         case .idle:
             let mode = s.captureMode
             let disp = add("Record Display", #selector(recordDisplay), symbol: "record.circle")
-            if mode == .display { shortcut(disp, "r") }
+            if mode == .display { shortcut(disp, s.recordShortcut) }
             let win = add("Record Window", nil, symbol: "macwindow")
             let wm = NSMenu(); win.submenu = wm; windowMenu = wm
             fillWindowMenu(wm)
             let reg = add("Record Region…", #selector(recordRegion), symbol: "rectangle.dashed")
-            if mode == .region { shortcut(reg, "r") }
+            if mode == .region { shortcut(reg, s.recordShortcut) }
         case .countdown(let n):
             countdownItem = add("Starting in \(n)…", nil, symbol: "timer", enabled: false)
-            shortcut(add("Cancel", #selector(cancelCountdown), symbol: "xmark"), "r")
+            shortcut(add("Cancel", #selector(cancelCountdown), symbol: "xmark"), s.recordShortcut)
         case .recording, .paused:
             let stop = add("Stop", #selector(stopRecording), symbol: "stop.fill")
             stop.attributedTitle = stopTitle()
-            shortcut(stop, "r"); stopItem = stop
+            shortcut(stop, s.recordShortcut); stopItem = stop
             let pause = add(ctl.state == .paused ? "Resume" : "Pause", #selector(togglePause),
                             symbol: ctl.state == .paused ? "play.fill" : "pause.fill")
-            shortcut(pause, "p"); pauseItem = pause
+            shortcut(pause, s.pauseShortcut); pauseItem = pause
         case .finishing:
             add("Saving the recording…", nil, symbol: "hourglass", enabled: false)
         }
@@ -238,9 +241,10 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)
     }
 
-    /// ⌘⇧R and ⌘⇧P are global shortcuts (HotKeys); showing them on the items tells people they exist.
-    private func shortcut(_ i: NSMenuItem, _ key: String) {
-        i.keyEquivalent = key; i.keyEquivalentModifierMask = [.command, .shift]
+    /// The record and pause shortcuts are global (HotKeys); showing them on the items tells people they exist.
+    /// They come from Settings, and the menu is rebuilt each time it opens, so a changed shortcut shows at once.
+    private func shortcut(_ i: NSMenuItem, _ sc: Shortcut) {
+        i.keyEquivalent = sc.menuKeyEquivalent; i.keyEquivalentModifierMask = sc.menuModifiers
     }
 
     private func stopTitle() -> NSAttributedString {
@@ -274,7 +278,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
             if let pid = w.owningApplication?.processID, let icon = NSRunningApplication(processIdentifier: pid)?.icon {
                 icon.size = NSSize(width: 16, height: 16); i.image = icon
             }
-            if store.s.captureMode == .window, w.windowID == ctl.selectedWindowID { shortcut(i, "r") }
+            if store.s.captureMode == .window, w.windowID == ctl.selectedWindowID { shortcut(i, store.s.recordShortcut) }
         }
     }
 
@@ -461,7 +465,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         } else if FileManager.default.fileExists(atPath: r.bestURL.path) {
             NSWorkspace.shared.activateFileViewerSelecting([r.bestURL])
         } else {
-            AppRouter.openLibrary()
+            AppRouter.openRecording(id)
         }
     }
     @objc private func openLibrary() { AppRouter.openLibrary() }

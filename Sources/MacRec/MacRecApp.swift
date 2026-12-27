@@ -29,8 +29,8 @@ struct MacRecApp: App {
     }
 
     var body: some Scene {
-        // The menu bar item and every window are AppKit (AppDelegate, StatusMenuController, AppRouter).
-        // A SwiftUI App needs at least one scene; a menu bar extra that is never inserted adds nothing
+        // The menu bar item and the HUD are AppKit (AppDelegate, StatusMenuController); the pages are the web UI
+        // in the browser (AppRouter). A SwiftUI App needs at least one scene; a menu bar extra that is never inserted adds nothing
         // (unlike a Settings scene, which would claim ⌘, in the app's menu).
         MenuBarExtra("MacRec", systemImage: "record.circle", isInserted: .constant(false)) { EmptyView() }
     }
@@ -49,8 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { AppRouter.openLibrary() }
         }
         Task { await Library.shared.recoverOrphans() }
-        if SettingsStore.shared.s.onboarded != true || CommandLine.arguments.contains("--show-onboarding") {
-            AppRouter.openWelcome()
-        }
+        // First run: the welcome guide, in the browser.
+        if SettingsStore.shared.s.onboarded != true { AppRouter.openWelcome() }
     }
 }

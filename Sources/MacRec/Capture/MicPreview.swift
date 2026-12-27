@@ -1,9 +1,9 @@
 import AVFoundation
 import AudioToolbox
-import SwiftUI
+import Foundation
 
 /// Listens to a mic (the default one unless `deviceUID` names another) just to draw a level bar.
-/// Nothing is recorded or stored. Used by onboarding and by the API's `?micPreview=1` events.
+/// Nothing is recorded or stored. Used by the API's `?micPreview=1` events (the web UI's level meter).
 @MainActor
 final class MicPreview: ObservableObject {
     @Published var level: Float = 0
@@ -29,18 +29,5 @@ final class MicPreview: ObservableObject {
 
     func stop() {
         engine?.inputNode.removeTap(onBus: 0); engine?.stop(); engine = nil; level = 0
-    }
-}
-
-/// Wide level bar used on the onboarding sound step.
-struct LevelBar: View {
-    var level: Float
-    var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
-                Capsule().fill(level > 0.9 ? Color.red : Color.green).frame(width: g.size.width * CGFloat(min(1, level)))
-            }
-        }.frame(height: 8)
     }
 }

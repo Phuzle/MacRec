@@ -31,7 +31,9 @@ import type {
   Permissions,
   RecorderState,
   Recording,
+  Segment,
   Storage,
+  Transcript,
 } from "../src/lib/api"
 import {
   about,
@@ -43,6 +45,8 @@ import {
   recordings,
   sources,
   thumbOf,
+  transcriptDone,
+  transcriptFor,
 } from "./fixtures"
 
 const port = Number(Bun.env.MOCK_PORT ?? 7399)
@@ -87,7 +91,12 @@ function fresh(scenario: Scenario) {
     ffmpeg = true
   }
   if (scenario === "empty") items = []
+  const transcripts = new Map<string, Transcript>()
+  for (const r of items)
+    if (r.transcript?.status === "done")
+      transcripts.set(r.id, transcriptFor(r.duration, r.createdAt))
   return {
+    transcripts,
     scenario,
     settings,
     items,
@@ -135,6 +144,181 @@ function isBusyStatus(r: Recording) {
 }
 
 let driveSignIn: ReturnType<typeof setTimeout> | undefined
+
+// ---- transcripts
+
+async function transcriptRoutes(
+  req: Request,
+  path: string,
+  method: string
+): Promise<Response | null> {
+  if (path === "/api/transcription" && method === "GET")
+    return json({
+      available: true,
+      reason: null,
+      automatic: "en-US",
+      languages: [
+        { id: "de-DE", name: "German (Germany)", installed: false },
+        { id: "en-GB", name: "English (United Kingdom)", installed: true },
+        { id: "en-US", name: "English (United States)", installed: true },
+        { id: "fr-FR", name: "French (France)", installed: false },
+        { id: "hi-IN", name: "Hindi (India)", installed: false },
+      ],
+    })
+  if (path === "/api/search" && method === "GET") {
+    const q = fold(new URL(req.url).searchParams.get("q") ?? "")
+    const words = q.split(/\s+/).filter(Boolean)
+    const hits = words.length
+      ? state.items.flatMap((r) => {
+          const t = state.transcripts.get(r.id)
+          if (!t) return []
+          const all = fold(t.segments.map((s) => s.text).join(" "))
+          if (!words.every((w) => all.includes(w))) return []
+          const s =
+            t.segments.find((s) => fold(s.text).includes(words[0])) ??
+            t.segments[0]
+          return [{ id: r.id, at: s.start, snippet: s.text }]
+        })
+      : []
+    return json({ hits })
+  }
+  const m = /^\/api\/library\/([^/]+)\/(transcript|transcript\.vtt)$/.exec(path)
+  if (!m) return null
+  const r = find(m[1])
+  if (!r) throw new HttpError(404, "not_found", "There is no such recording.")
+  const t = state.transcripts.get(r.id)
+  if (m[2] === "transcript.vtt" && method === "GET") {
+    if (!t) throw new HttpError(404, "not_found", "No transcript.")
+    const stamp = (x: number) =>
+      new Date(Math.max(0, x) * 1000).toISOString().slice(11, 23)
+    const both = new Set(t.segments.map((s) => s.speaker)).size > 1
+    const body =
+      "WEBVTT\n\n" +
+      t.segments
+        .map(
+          (s, i) =>
+            `${i + 1}\n${stamp(s.start)} --> ${stamp(s.end)}\n${both ? (s.speaker === "you" ? "You: " : "Others: ") : ""}${s.text}\n`
+        )
+        .join("\n")
+    return new Response(body, {
+      headers: { "Content-Type": "text/vtt; charset=utf-8" },
+    })
+  }
+  if (m[2] !== "transcript") return null
+  if (method === "GET") {
+    if (!t)
+      throw new HttpError(
+        404,
+        "not_found",
+        "This recording has no transcript.",
+        "Transcribe it first."
+      )
+    return json(t)
+  }
+  const busy = state.jobs.has(r.id) || isBusyStatus(r)
+  if (busy)
+    throw new HttpError(
+      409,
+      "busy",
+      "This recording is already being worked on.",
+      "Wait for it, or cancel it first."
+    )
+  if (method === "PUT") {
+    if (!t)
+      throw new HttpError(404, "not_found", "This recording has no transcript.")
+    const b = await body<{ segments: Segment[] }>(req)
+    if (!Array.isArray(b.segments))
+      throw new HttpError(400, "bad_request", "Send { segments: [...] }.")
+    const old = new Map(t.segments.map((s) => [s.id, s]))
+    const segments = b.segments
+      .map((s, i) => {
+        if (!(s.start >= 0 && s.end > s.start))
+          throw new HttpError(
+            400,
+            "bad_request",
+            `"segments[${i}]" needs 0 ≤ start < end.`
+          )
+        const prev = old.get(s.id)
+        return {
+          id: s.id ?? `e${i + 1}`,
+          start: s.start,
+          end: s.end,
+          text: s.text.trim(),
+          speaker: s.speaker,
+          language: prev?.language ?? "en-US",
+          confidence: prev?.text === s.text.trim() ? prev.confidence : null,
+          words: [],
+        }
+      })
+      .filter((s) => s.text)
+      .sort((a, b) => a.start - b.start)
+    const next = { ...t, edited: true, segments }
+    state.transcripts.set(r.id, next)
+    change(r, {
+      transcript: {
+        ...(r.transcript ?? transcriptDone()),
+        segmentCount: segments.length,
+      },
+    })
+    return json(next)
+  }
+  if (method === "POST") {
+    if (!r.hasRaw)
+      throw new HttpError(
+        400,
+        "bad_request",
+        "The raw capture isn't on this Mac, so it can't be transcribed."
+      )
+    transcribe(r)
+    return json(r)
+  }
+  return null
+}
+
+// transcribe pretends: a moment of model download, then a few seconds of
+// transcribing, then the made-up walkthrough.
+function transcribe(r: Recording) {
+  const info = (patch: Partial<NonNullable<Recording["transcript"]>>) =>
+    change(r, {
+      transcript: {
+        status: "queued",
+        progress: 0,
+        error: null,
+        languages: [],
+        segmentCount: 0,
+        engine: "apple",
+        ...patch,
+      },
+    })
+  info({ status: "queued" })
+  let tick = 0
+  const t = setInterval(() => {
+    tick++
+    if (tick <= 4) info({ status: "downloading", progress: tick / 4 })
+    else if (tick <= 16)
+      info({ status: "transcribing", progress: (tick - 4) / 12 })
+    else {
+      clearInterval(t)
+      state.jobs.delete(r.id)
+      state.transcripts.set(
+        r.id,
+        transcriptFor(r.duration, new Date().toISOString())
+      )
+      change(r, {
+        transcript: transcriptDone(),
+        media: { ...r.media, captions: `/api/library/${r.id}/transcript.vtt` },
+      })
+    }
+  }, 250)
+  state.jobs.set(r.id, t)
+}
+
+function fold(s: string) {
+  return s
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+}
 
 function change(r: Recording, patch: Partial<Recording>) {
   Object.assign(r, patch)
@@ -260,6 +444,7 @@ function stopRecording() {
       trim: null,
       links: {},
       shareLink: null,
+      transcript: null,
       media: media(id, { raw: true }),
     }
     void startedMode
@@ -986,6 +1171,8 @@ async function route(req: Request): Promise<Response> {
   }
   if (path === "/api/library" && method === "GET")
     return json({ items: state.items })
+  const tr = await transcriptRoutes(req, path, method)
+  if (tr) return tr
   m = /^\/api\/library\/([^/]+)$/.exec(path)
   if (m) {
     const r = find(m[1])

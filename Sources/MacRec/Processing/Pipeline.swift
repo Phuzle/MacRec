@@ -14,10 +14,35 @@ final class Pipeline: ObservableObject {
     /// Called right after a recording finishes.
     func afterRecording(_ id: UUID) {
         let s = store.s
-        guard s.autoProcess || (s.autoUpload && s.hasUploadTarget) else { return }
+        let transcribe = s.transcribe && Transcriber.availability == .available
+        guard s.autoProcess || (s.autoUpload && s.hasUploadTarget) || transcribe else { return }
+        if transcribe { lib.update(id) { $0.transcript = TranscriptInfo(status: .queued, engine: "apple") } }
         run(id) { [self] in
             if s.autoProcess { await doProcess(id) }
+            // Before the upload, so the uploaded export carries the subtitles and the captions go up with it.
+            if transcribe { await doTranscribe(id) }
             if s.autoUpload, s.hasUploadTarget, lib.get(id)?.status != .failed { await doUpload(id) }
+        }
+    }
+
+    /// Transcribes a recording (again), in `language` (BCP-47) or the one in Settings. Returns false when a job is
+    /// already running for it.
+    @discardableResult
+    func transcribe(_ id: UUID, language: String? = nil, tracks: TranscribeTracks? = nil) -> Bool {
+        guard !isBusy(id), lib.get(id) != nil else { return false }
+        lib.update(id) { $0.transcript = TranscriptInfo(status: .queued, engine: "apple") }
+        run(id) { [self] in await doTranscribe(id, language: language, tracks: tracks) }
+        return true
+    }
+
+    /// After the transcript was edited: rewrites the caption files and the subtitles in the export, quietly.
+    func transcriptChanged(_ id: UUID) {
+        guard let rec = lib.get(id) else { return }
+        TranscriptStore.writeSubtitleFiles(rec)
+        guard !isBusy(id), rec.hasFinalFile else { return }
+        run(id) { [self] in
+            guard let r = lib.get(id) else { return }
+            do { try await TranscriptStore.embed(r) } catch { lib.update(id) { $0.transcript?.error = error.localizedDescription } }
         }
     }
 
@@ -90,10 +115,49 @@ final class Pipeline: ObservableObject {
             let echo = aec?.note ?? ((rec.hasSystem && rec.hasMic && st.echoCancel) ? "No speaker echo detected (headphones?) — mic left as is" : nil)
             let notes = [echo, out.rnnoiseSkipped ? Processor.rnnoiseSkippedNote : nil].compactMap { $0 }
             let note = notes.isEmpty ? nil : notes.joined(separator: " · ")
-            lib.update(id) { $0.processedFile = out.file; $0.status = .processed; $0.progress = 1; $0.note = note }
+            lib.update(id) { $0.processedFile = out.file; $0.exportSegments = out.kept; $0.status = .processed; $0.progress = 1; $0.note = note }
+            // A transcript made earlier: its captions move with the new export.
+            if let r = lib.get(id), r.transcript?.status == .done {
+                TranscriptStore.writeSubtitleFiles(r)
+                do { try await TranscriptStore.embed(r) } catch { lib.update(id) { $0.transcript?.error = error.localizedDescription } }
+            }
             Notifier.post("Recording ready", rec.title)
         } catch {
             lib.update(id) { $0.status = .failed; $0.error = error.localizedDescription }
+        }
+    }
+
+    private func doTranscribe(_ id: UUID, language: String? = nil, tracks: TranscribeTracks? = nil) async {
+        guard let rec = lib.get(id) else { return }
+        let s = store.s
+        func fail(_ m: String) { lib.update(id) { $0.transcript = TranscriptInfo(status: .failed, error: m, engine: "apple") } }
+        if let why = Transcriber.availability.reason { return fail(why) }
+        guard rec.hasRawFile else { return fail("The raw capture isn't on this Mac, so it can't be transcribed.") }
+        let chosen = Transcriber.tracks(hasSystem: rec.hasSystem, hasMic: rec.hasMic, which: tracks ?? s.transcribeTracks)
+        guard !chosen.isEmpty else { return fail("This recording has no \((tracks ?? s.transcribeTracks) == .system ? "system audio" : "microphone audio") to transcribe.") }
+        lib.update(id) { $0.transcript = TranscriptInfo(status: .transcribing, engine: "apple") }
+        do {
+            let want = language ?? s.transcribeLanguage
+            guard let lang = await Transcriber.resolveLanguage(want) else { throw Transcriber.Failure.unsupportedLanguage(want ?? Locale.current.identifier) }
+            try await Transcriber.installModel(language: lang) { p in
+                Task { @MainActor in Library.shared.setTranscriptProgress(id, p, status: p < 1 ? .downloading : .transcribing) }
+            }
+            lib.update(id) { $0.transcript?.status = .transcribing; $0.transcript?.progress = 0 }
+            let t = try await Transcriber.transcribe(raw: rec.rawURL, tracks: chosen, language: lang, workDir: rec.dir) { p in
+                Task { @MainActor in Library.shared.setTranscriptProgress(id, p, status: .transcribing) }
+            }
+            try TranscriptStore.save(t, for: rec)
+            lib.update(id) {
+                $0.transcript = TranscriptInfo(status: .done, progress: 1, languages: t.languages, segmentCount: t.segments.count, engine: t.engine)
+            }
+            if let r = lib.get(id) {
+                TranscriptStore.writeSubtitleFiles(r)
+                do { try await TranscriptStore.embed(r) } catch { lib.update(id) { $0.transcript?.error = error.localizedDescription } }
+            }
+        } catch is CancellationError {
+            fail("Cancelled")
+        } catch {
+            fail(error.localizedDescription)
         }
     }
 
@@ -108,6 +172,7 @@ final class Pipeline: ObservableObject {
         var links: [String: String] = rec.links ?? [:]
         var keys: [String: String] = rec.remoteKeys ?? [:]
         var failures: [String] = []
+        var sidecars = rec.sidecars ?? []
         for (i, t) in targets.enumerated() {
             let tag = t == .s3 ? "s3" : "drive"
             // Retrying after a partial failure must not upload the destinations that already worked a second time.
@@ -121,6 +186,14 @@ final class Pipeline: ObservableObject {
                 }
                 links[tag] = link
                 if t == .s3 { keys[tag] = name } else if let id = (up as? DriveClient)?.lastFileID { keys[tag] = id }
+                sidecars.removeAll { $0.tag == tag }
+                for file in Self.captionFiles(rec) {
+                    let side = (name as NSString).deletingPathExtension + "." + file.lastPathComponent.replacingOccurrences(of: "transcript.", with: "")
+                    if let l = try? await up.upload(file: file, name: side, progress: { _ in }) {
+                        let key = t == .s3 ? side : (up as? DriveClient)?.lastFileID
+                        sidecars.append(Sidecar(tag: tag, file: file.lastPathComponent, link: l, key: key))
+                    }
+                }
             } catch {
                 failures.append("\(t == .s3 ? "S3" : "Drive"): \(error.localizedDescription)")
             }
@@ -129,7 +202,7 @@ final class Pipeline: ObservableObject {
         let chosen = links[preferred] ?? links.values.first
         let allOK = failures.isEmpty
         lib.update(id) {
-            $0.links = links; $0.remoteKeys = keys; $0.shareLink = chosen
+            $0.links = links; $0.remoteKeys = keys; $0.shareLink = chosen; $0.sidecars = sidecars.isEmpty ? nil : sidecars
             $0.progress = 1
             if allOK { $0.status = .uploaded }
             else {
@@ -247,11 +320,16 @@ final class Pipeline: ObservableObject {
             }
             do { try await remote(tag).delete(id: rid); left[tag] = nil }
             catch { failures.append("\(tag == "s3" ? "S3" : "Drive"): \(error.localizedDescription)") }
+            if left[tag] == nil {
+                for sc in rec.sidecars ?? [] where sc.tag == tag { if let k = sc.key { try? await remote(tag).delete(id: k) } }
+            }
         }
         if cloudOnly && left.isEmpty { lib.delete(id); return }
         lib.update(id) {
             $0.links = left.isEmpty ? nil : left
             $0.remoteKeys = $0.remoteKeys?.filter { left[$0.key] != nil }
+            $0.sidecars = $0.sidecars?.filter { left[$0.tag] != nil }
+            if $0.sidecars?.isEmpty == true { $0.sidecars = nil }
             if left.isEmpty { $0.shareLink = nil; if $0.status == .uploaded { $0.status = $0.processedFile != nil ? .processed : .recorded } }
             else if let l = $0.shareLink, !left.values.contains(l) { $0.shareLink = left.values.first }
             $0.error = failures.isEmpty ? nil : "Cloud delete failed: " + failures.joined(separator: " · ")
@@ -378,6 +456,13 @@ final class Pipeline: ObservableObject {
         guard let d = try makeUploader(.drive) as? DriveClient else { throw UploadError.config("Sign in to Google Drive in Settings") }
         driveStreamClient = (key, d)
         return d
+    }
+
+    /// The caption files that go up next to the video.
+    static func captionFiles(_ r: Recording) -> [URL] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: r.dir.path)) ?? []
+        return names.filter { $0.hasPrefix("transcript.") && ($0.hasSuffix(".vtt") || $0.hasSuffix(".srt")) }.sorted()
+            .map { r.dir.appendingPathComponent($0) }
     }
 
     static func objectName(_ r: Recording, prefix: String) -> String {

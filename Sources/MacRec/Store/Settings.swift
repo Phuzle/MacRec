@@ -114,6 +114,11 @@ struct AppSettings: Codable, Equatable {
     // Added for the 0.2 API. Optional / DefaultFalse so settings saved by older builds still load.
     var shortcutRecord: String?               // "cmd+shift+r" style; nil = the default
     var shortcutPause: String?
+
+    // Transcripts (0.3, macOS 26+). Optional so settings saved by older builds still load.
+    var transcribeOn: Bool?                   // nil = on
+    var transcribeLanguage: String?           // BCP-47; nil = Automatic (the Mac's language)
+    var transcribeWhich: TranscribeTracks?    // nil = both
 }
 
 extension AppSettings {
@@ -137,6 +142,11 @@ extension AppSettings {
         get { copyLinkFrom ?? targets.first ?? .none }
         set { copyLinkFrom = newValue }
     }
+}
+
+extension AppSettings {
+    var transcribe: Bool { get { transcribeOn ?? true } set { transcribeOn = newValue } }
+    var transcribeTracks: TranscribeTracks { get { transcribeWhich ?? .both } set { transcribeWhich = newValue } }
 }
 
 extension AppSettings {

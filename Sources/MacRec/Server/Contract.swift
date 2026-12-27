@@ -10,6 +10,7 @@ struct RecordingDTO: Encodable, Sendable, Equatable {
         @Null var stream: String?
         @Null var thumb: String?
         @Null var log: String?
+        @Null var captions: String?
     }
     let id: String
     let createdAt: Date
@@ -29,6 +30,7 @@ struct RecordingDTO: Encodable, Sendable, Equatable {
     @Null var trim: Trim?
     let links: [String: String]
     @Null var shareLink: String?
+    @Null var transcript: TranscriptInfoDTO?
     let media: Media
 
     /// Reads the recording's folder to see which files exist.
@@ -44,11 +46,14 @@ struct RecordingDTO: Encodable, Sendable, Equatable {
         trim = (r.trimStart != nil || r.trimEnd != nil) ? Trim(start: r.trimStart ?? 0, end: r.trimEnd ?? r.duration) : nil
         links = r.links ?? [:]
         shareLink = r.shareLink
+        transcript = r.transcript.map(TranscriptInfoDTO.init)
+        let hasCaptions = r.transcript?.status == .done || (r.transcript != nil && fm.fileExists(atPath: TranscriptStore.jsonURL(r).path))
         media = Media(final: hasFinal ? "/media/\(key)/final" : nil,
                       raw: hasRaw ? "/media/\(key)/raw" : nil,
                       stream: cloudOnly && r.isStreamable ? "/media/\(key)/stream" : nil,
                       thumb: (hasFinal || hasRaw || fm.fileExists(atPath: r.thumbURL.path)) ? "/media/\(key)/thumb.jpg" : nil,
-                      log: fm.fileExists(atPath: r.logURL.path) ? "/media/\(key)/log" : nil)
+                      log: fm.fileExists(atPath: r.logURL.path) ? "/media/\(key)/log" : nil,
+                      captions: hasCaptions ? "/api/library/\(key)/transcript.vtt" : nil)
     }
 }
 

@@ -21,12 +21,14 @@ export function rec(patch: Partial<Recording> = {}): Recording {
     trim: null,
     links: {},
     shareLink: null,
+    transcript: null,
     media: {
       final: `/media/${id}/final`,
       raw: `/media/${id}/raw`,
       stream: null,
       thumb: `/media/${id}/thumb.jpg`,
       log: null,
+      captions: null,
     },
     ...patch,
   }

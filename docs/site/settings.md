@@ -82,6 +82,18 @@ See [Auto-zoom](processing.md#auto-zoom).
 | Export automatically | On | Export each recording right after you stop. Off leaves it for later. |
 | Default profile | Share | Share, Web or Archive. See [Export profiles](processing.md#export-profiles). |
 
+## Transcripts
+
+Needs macOS 26 or newer.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Transcribe new recordings | On | Transcribe each recording after the export, on this Mac. |
+| Language | Automatic | The language spoken; Automatic is your Mac's language. |
+| Transcribe | Your voice and others | Both tracks, only the microphone, or only the system audio. |
+
+See [Transcripts](transcripts.md).
+
 ## Uploads
 
 | Light | Dark |

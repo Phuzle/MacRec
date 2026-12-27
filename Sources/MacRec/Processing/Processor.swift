@@ -144,7 +144,7 @@ struct Processor {
     // MARK: Trim long silences
 
     /// A stretch of the source, in source seconds.
-    struct Segment: Equatable {
+    struct Segment: Equatable, Codable, Sendable {
         var start: Double, end: Double
         var length: Double { end - start }
     }
@@ -329,6 +329,7 @@ struct Processor {
     struct Output {
         var file: String
         var rnnoiseSkipped = false   // RNNoise was on but produced invalid audio, so the export ran without it
+        var kept: [Segment] = []     // the raw parts in the export, in order
     }
     static let rnnoiseSkippedNote = "RNNoise skipped: it produced invalid audio"
 
@@ -346,15 +347,17 @@ struct Processor {
         injectNaN = rnnoise && ProcessInfo.processInfo.environment["MACREC_FORCE_RNNOISE_NAN"] != nil
         #endif
         let segments = s.trimSilence ? await detectSpeech(ff: ff, rec: rec, s: s, micOverride: micOverride, log: log) : nil
+        let kept = segments ?? [trimRange(duration: rec.duration, trimStart: rec.trimStart, trimEnd: rec.trimEnd)]
         do {
             return Output(file: try await runOnce(ff: ff, rec: rec, s: s, videoSource: videoSource, micOverride: micOverride,
-                                                  segments: segments, skipRnnoise: !rnnoise, injectNaN: injectNaN, log: log, onProgress: onProgress))
+                                                  segments: segments, skipRnnoise: !rnnoise, injectNaN: injectNaN, log: log, onProgress: onProgress),
+                          kept: kept)
         } catch let e as FFmpegFailure where rnnoise && e.log.contains("NaN") {
             appendLog("\n--- ffmpeg produced NaN audio with RNNoise (arnndn); running once more without it ---\n\n", to: log)
             do {
                 return Output(file: try await runOnce(ff: ff, rec: rec, s: s, videoSource: videoSource, micOverride: micOverride,
                                                       segments: segments, skipRnnoise: true, injectNaN: false, log: log, onProgress: onProgress),
-                              rnnoiseSkipped: true)
+                              rnnoiseSkipped: true, kept: kept)
             } catch let e as FFmpegFailure { throw ProcessError.failed(e.short) }
         } catch let e as FFmpegFailure { throw ProcessError.failed(e.short) }
     }

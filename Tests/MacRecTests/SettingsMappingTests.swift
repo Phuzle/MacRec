@@ -42,6 +42,9 @@ import AppKit
         #expect(o["shortcutPause"] == .string("cmd+shift+p"))
         #expect(o["rnnoiseEnabled"] == .bool(false))
         #expect(o["onboarded"] == .bool(false))
+        #expect(o["transcribe"] == .bool(true), "transcripts are on until turned off")
+        #expect(o["transcribeLanguage"] == JSONValue.null, "null is Automatic")
+        #expect(o["transcribeTracks"] == .string("both"))
         #expect(o["recordingsFolder"] == .string("/Users/test/Movies/MacRec"))
         #expect(o["secrets"] == .object(["s3Secret": .bool(true), "driveClientSecret": .bool(false), "driveConnected": .bool(true)]))
     }
@@ -95,6 +98,17 @@ import AppKit
         } catch { Issue.record("wrong error \(error)") }
         #expect(s == AppSettings())
         #expect(x == Self.extras)
+    }
+
+    @Test func transcriptSettings() throws {
+        var s = AppSettings(), x = Self.extras
+        try SettingsMapping.apply(["transcribe": .bool(false), "transcribeLanguage": .string("de-DE"), "transcribeTracks": .string("voice")], to: &s, extras: &x)
+        #expect(!s.transcribe && s.transcribeLanguage == "de-DE" && s.transcribeTracks == .voice)
+        try SettingsMapping.apply(["transcribeLanguage": .null], to: &s, extras: &x)
+        #expect(s.transcribeLanguage == nil)
+        #expect(throws: APIError.self) { try SettingsMapping.apply(["transcribeLanguage": .string("not a tag!")], to: &s, extras: &x) }
+        #expect(throws: APIError.self) { try SettingsMapping.apply(["transcribeTracks": .string("all")], to: &s, extras: &x) }
+        #expect(SettingsMapping.isLanguageTag("zh-Hans-CN") && SettingsMapping.isLanguageTag("en_US") && !SettingsMapping.isLanguageTag("e"))
     }
 
     @Test func nullsAndReadOnlyKeys() throws {

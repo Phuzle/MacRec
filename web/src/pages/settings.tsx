@@ -67,6 +67,7 @@ export const sectionTitle: Record<SettingsSection, string> = {
   audio: "Audio",
   "auto-zoom": "Auto-zoom",
   export: "Export",
+  transcripts: "Transcripts",
   uploads: "Uploads",
   shortcuts: "Shortcuts",
   storage: "Storage",
@@ -78,6 +79,7 @@ const sectionSummary: Record<SettingsSection, string> = {
   audio: "Which sounds are recorded, and how they are cleaned up.",
   "auto-zoom": "Zoom in on clicks, the way a viewer would look.",
   export: "The video file MacRec makes after recording.",
+  transcripts: "What was said, as text and captions. Made on this Mac.",
   uploads: "Where recordings go, and the link you get.",
   shortcuts: "Keys that work in every app.",
   storage: "Where recordings are kept, and how much room they take.",
@@ -137,6 +139,9 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
             <ZoomSection s={settings} patch={patch} />
           )}
           {section === "export" && <ExportSection s={settings} patch={patch} />}
+          {section === "transcripts" && (
+            <TranscriptsSection s={settings} patch={patch} />
+          )}
           {section === "uploads" && (
             <UploadsSection s={settings} patch={patch} />
           )}
@@ -631,6 +636,103 @@ function ExportSection({ s, patch }: P) {
           })}
         </div>
       </section>
+    </>
+  )
+}
+
+// ---- Transcripts
+
+function TranscriptsSection({ s, patch }: P) {
+  const { data: engine, error } = useFetch(() => api.transcription(), [])
+  if (error)
+    return <p className="text-bad-text">Couldn't ask the app: {error}</p>
+  if (!engine)
+    return (
+      <div className="flex flex-col gap-3">
+        <Skeleton className="h-12" />
+        <Skeleton className="h-12" />
+      </div>
+    )
+  if (!engine.available)
+    return (
+      <Section title="Not on this Mac">
+        <p className="py-3 text-muted-foreground">
+          {engine.reason ?? "Transcripts aren't available on this Mac."}{" "}
+          Everything else in MacRec works as before.
+        </p>
+      </Section>
+    )
+  const auto = engine.languages.find((l) => l.id === engine.automatic)
+  const chosen = engine.languages.find((l) => l.id === s.transcribeLanguage)
+  const model = chosen ?? auto
+  return (
+    <>
+      <Section title="After recording">
+        <Toggle
+          s={s}
+          patch={patch}
+          k="transcribe"
+          label="Transcribe new recordings"
+          description="After the export. Adds captions to the video and makes recordings searchable by what was said."
+        />
+        <Row
+          label="Language"
+          description={
+            model
+              ? model.installed
+                ? "Its speech model is on this Mac."
+                : "macOS downloads its speech model the first time."
+              : "Apple's speech engine doesn't know this language."
+          }
+          disabled={!s.transcribe}
+        >
+          <Select
+            value={s.transcribeLanguage ?? "auto"}
+            onValueChange={(v) =>
+              patch({ transcribeLanguage: v === "auto" ? null : v })
+            }
+            disabled={!s.transcribe}
+          >
+            <SelectTrigger aria-label="Language" className="w-64">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="auto">
+                Automatic{auto ? ` (${auto.name})` : ""}
+              </SelectItem>
+              {engine.languages.map((l) => (
+                <SelectItem key={l.id} value={l.id}>
+                  {l.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Row>
+        <Row
+          label="Transcribe"
+          description="Your voice is the microphone; others are the system audio, as in a call."
+          disabled={!s.transcribe}
+        >
+          <Choice
+            label="Transcribe"
+            value={s.transcribeTracks}
+            onChange={(v) => patch({ transcribeTracks: v })}
+            options={[
+              { value: "both", label: "Your voice and others" },
+              { value: "voice", label: "Only your voice" },
+              { value: "system", label: "Only the system audio" },
+            ]}
+          />
+        </Row>
+      </Section>
+      <Section title="Privacy">
+        <p className="py-3 text-muted-foreground">
+          Transcripts are made by Apple's speech engine on this Mac. Nothing is
+          sent anywhere. They're kept next to the recording, as{" "}
+          <code className="font-mono text-xs">transcript.json</code> and caption
+          files, and go up with it when it's uploaded.
+        </p>
+      </Section>
     </>
   )
 }

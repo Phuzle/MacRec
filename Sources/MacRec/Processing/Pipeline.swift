@@ -21,13 +21,36 @@ final class Pipeline: ObservableObject {
         }
     }
 
-    /// `skipRnnoise` leaves out arnndn even when RNNoise is on in Settings (for "Retry without RNNoise").
-    func process(_ id: UUID, skipRnnoise: Bool = false) { run(id) { [self] in await doProcess(id, skipRnnoise: skipRnnoise) } }
-    func upload(_ id: UUID) { run(id) { [self] in await doUpload(id) } }
+    /// Exports a recording again.
+    /// - skipRnnoise: leave out arnndn even when RNNoise is on in Settings ("Retry without RNNoise").
+    /// - profile: export with this profile instead of the one in Settings, this time only.
+    /// Returns false when a job is already running for it.
+    @discardableResult
+    func process(_ id: UUID, skipRnnoise: Bool = false, profile: ExportProfile? = nil) -> Bool {
+        guard !isBusy(id), lib.get(id) != nil else { return false }
+        var st = store.s
+        if let profile { st.exportProfile = profile }
+        lib.update(id) { $0.status = .processing; $0.progress = 0; $0.error = nil }   // shows at once, before the job starts
+        run(id) { [self] in await doProcess(id, settings: st, skipRnnoise: skipRnnoise) }
+        return true
+    }
+
+    /// Uploads to `destinations`, or to every destination turned on in Settings.
+    @discardableResult
+    func upload(_ id: UUID, destinations: [UploadTarget]? = nil) -> Bool {
+        guard !isBusy(id), lib.get(id) != nil else { return false }
+        run(id) { [self] in await doUpload(id, destinations: destinations) }
+        return true
+    }
     func cancel(_ id: UUID) { tasks[id]?.cancel() }
 
     /// Brings a cloud-only recording back to this Mac.
-    func download(_ id: UUID) { run(id) { [self] in await doDownload(id) } }
+    @discardableResult
+    func download(_ id: UUID) -> Bool {
+        guard !isBusy(id), lib.get(id) != nil else { return false }
+        run(id) { [self] in await doDownload(id) }
+        return true
+    }
     /// Deletes the recording from every cloud destination it was uploaded to (asks first).
     func deleteFromCloud(_ id: UUID) { run(id) { [self] in await doDeleteFromCloud(id) } }
 
@@ -36,12 +59,12 @@ final class Pipeline: ObservableObject {
         tasks[id] = Task { await work(); self.tasks[id] = nil }
     }
 
-    private func doProcess(_ id: UUID, skipRnnoise: Bool = false) async {
+    private func doProcess(_ id: UUID, settings: AppSettings? = nil, skipRnnoise: Bool = false) async {
         guard let rec = lib.get(id) else { return }
         lib.update(id) { $0.status = .processing; $0.progress = 0; $0.error = nil }
         try? FileManager.default.removeItem(at: rec.dir.appendingPathComponent("process.log"))   // so "Show log" never shows an older run
         do {
-            let st = store.s
+            let st = settings ?? store.s
             var zoomed: URL?
             let cursorURL = rec.dir.appendingPathComponent("cursor.json")
             if st.autoZoom, FileManager.default.fileExists(atPath: cursorURL.path) {
@@ -74,10 +97,10 @@ final class Pipeline: ObservableObject {
         }
     }
 
-    private func doUpload(_ id: UUID) async {
+    private func doUpload(_ id: UUID, destinations: [UploadTarget]? = nil) async {
         guard let rec = lib.get(id) else { return }
         let s = store.s
-        let targets = s.targets
+        let targets = destinations ?? s.targets
         guard !targets.isEmpty else {
             lib.update(id) { $0.error = "Choose an upload destination in Settings" }; return
         }
@@ -173,6 +196,36 @@ final class Pipeline: ObservableObject {
         else { lib.delete(id) }
     }
 
+    enum DeleteError: LocalizedError {
+        case notFound, busy, cloud(String)
+        var errorDescription: String? {
+            switch self {
+            case .notFound: return "There's no such recording."
+            case .busy: return "Something is still running for this recording."
+            case .cloud(let m): return m
+            }
+        }
+    }
+
+    /// Deletes without asking (the web UI asks). The local files go to the Trash.
+    /// - alsoCloud: also delete the uploaded copies first. If any of those fails, the recording stays in the
+    ///   library with the error, and this throws.
+    /// Without `alsoCloud` the cloud copies are left alone, even for a cloud-only recording.
+    func deleteRecording(_ id: UUID, alsoCloud: Bool) async throws {
+        guard let rec = lib.get(id) else { throw DeleteError.notFound }
+        guard !isBusy(id) else { throw DeleteError.busy }
+        if alsoCloud, !(rec.links ?? [:]).isEmpty {
+            let t = Task { await doDeleteFromCloud(id, confirmed: true) }
+            tasks[id] = t
+            await t.value
+            tasks[id] = nil
+            if let left = lib.get(id), !(left.links ?? [:]).isEmpty {
+                throw DeleteError.cloud(left.error ?? "Some cloud copies couldn't be deleted.")
+            }
+        }
+        if lib.get(id) != nil { lib.delete(id) }
+    }
+
     private func doDeleteFromCloud(_ id: UUID, confirmed: Bool = false) async {
         guard let rec = lib.get(id), let links = rec.links, !links.isEmpty else { return }
         let names = links.keys.sorted().map { $0 == "s3" ? "S3" : "Google Drive" }.joined(separator: " and ")
@@ -233,6 +286,42 @@ final class Pipeline: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         return a.runModal() == .alertSecondButtonReturn
     }
+
+    // MARK: Connections (Settings › Uploads)
+
+    /// "Test" button for S3: lists the bucket with the saved settings.
+    func testS3() async -> (ok: Bool, message: String) {
+        do {
+            guard let c = try makeUploader(.s3) as? S3Client else { return (false, "S3 isn't set up") }
+            try await c.test()
+            return (true, "Connected to \(store.s.s3Bucket.isEmpty ? "S3" : store.s.s3Bucket)")
+        } catch { return (false, error.localizedDescription) }
+    }
+
+    /// "Test" button for Google Drive: refreshes the sign-in and reads the account.
+    func testDrive() async -> (ok: Bool, message: String) {
+        do {
+            guard let d = try makeUploader(.drive) as? DriveClient else { return (false, "Google Drive isn't set up") }
+            let who = try await d.test()
+            return (true, who.map { "Connected as \($0)" } ?? "Connected")
+        } catch { return (false, error.localizedDescription) }
+    }
+
+    private(set) var driveConnecting = false
+
+    /// Google sign-in in the browser (loopback OAuth). Stores the refresh token in the Keychain.
+    func connectDrive() async throws {
+        let s = store.s
+        guard !s.driveClientID.isEmpty else { throw UploadError.config("Enter the OAuth client ID first") }
+        guard !driveConnecting else { throw UploadError.config("Google sign-in is already open in your browser") }
+        driveConnecting = true
+        defer { driveConnecting = false }
+        let rt = try await DriveClient.authorize(clientID: s.driveClientID, clientSecret: store.secrets.driveClientSecret)
+        store.secrets.driveRefreshToken = rt
+    }
+
+    /// Forgets the Google sign-in. Files already uploaded stay in Drive.
+    func disconnectDrive() { store.secrets.driveRefreshToken = "" }
 
     func makeUploader(_ target: UploadTarget) throws -> Uploader {
         let s = store.s, sec = store.secrets

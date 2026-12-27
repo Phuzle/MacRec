@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !MacRecApp.isToolRun else { return }
         statusMenu = StatusMenuController()
         RecorderController.shared.installHotKeys()
+        WebServer.shared.start()   // local web UI and API (docs/api.md)
         NotificationCenter.default.addObserver(forName: .macrecShowLibrary, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { AppRouter.openLibrary() }
         }

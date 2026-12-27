@@ -130,20 +130,16 @@ struct UploadSettings: View {
         busy = true; status = "Testing…"
         Task {
             defer { busy = false }
-            do {
-                guard let u = try Pipeline.shared.makeUploader(.s3) as? S3Client else { return }
-                try await u.test(); status = "✓ Connected"
-            } catch { status = error.localizedDescription }
+            let r = await Pipeline.shared.testS3()
+            status = r.ok ? "✓ Connected" : r.message
         }
     }
     private func signIn() {
         busy = true; status = "Waiting for browser…"
         Task {
             defer { busy = false }
-            do {
-                let rt = try await DriveClient.authorize(clientID: store.s.driveClientID, clientSecret: store.secrets.driveClientSecret)
-                store.secrets.driveRefreshToken = rt; status = ""
-            } catch { status = error.localizedDescription }
+            do { try await Pipeline.shared.connectDrive(); status = "" }
+            catch { status = error.localizedDescription }
         }
     }
 }

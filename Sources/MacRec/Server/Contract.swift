@@ -1,0 +1,116 @@
+import Foundation
+
+// The JSON shapes in docs/api.md ("Types"). Every optional is sent as null, never left out.
+
+struct RecordingDTO: Encodable, Sendable, Equatable {
+    struct Trim: Codable, Sendable, Equatable { let start: Double; let end: Double }
+    struct Media: Encodable, Sendable, Equatable {
+        @Null var final: String?
+        @Null var raw: String?
+        @Null var stream: String?
+        @Null var thumb: String?
+        @Null var log: String?
+    }
+    let id: String
+    let createdAt: Date
+    let title: String
+    let duration: Double
+    let status: String
+    let progress: Double
+    @Null var error: String?
+    @Null var note: String?
+    let starred: Bool
+    let hasMic: Bool
+    let hasSystem: Bool
+    let hasFinal: Bool
+    let hasRaw: Bool
+    let cloudOnly: Bool
+    let sizeBytes: Int64
+    @Null var trim: Trim?
+    let links: [String: String]
+    @Null var shareLink: String?
+    let media: Media
+
+    /// Reads the recording's folder to see which files exist.
+    init(_ r: Recording) {
+        let key = r.id.apiID
+        let hasFinal = r.hasFinalFile, hasRaw = r.hasRawFile
+        let cloudOnly = r.isCloudOnly
+        let fm = FileManager.default
+        id = key; createdAt = r.createdAt; title = r.title; duration = r.duration; status = r.status.rawValue
+        progress = min(max(r.progress, 0), 1); error = r.error; note = r.note; starred = r.starred == true
+        hasMic = r.hasMic; hasSystem = r.hasSystem; self.hasFinal = hasFinal; self.hasRaw = hasRaw; self.cloudOnly = cloudOnly
+        sizeBytes = (hasFinal || hasRaw) ? r.sizeBytes : 0
+        trim = (r.trimStart != nil || r.trimEnd != nil) ? Trim(start: r.trimStart ?? 0, end: r.trimEnd ?? r.duration) : nil
+        links = r.links ?? [:]
+        shareLink = r.shareLink
+        media = Media(final: hasFinal ? "/media/\(key)/final" : nil,
+                      raw: hasRaw ? "/media/\(key)/raw" : nil,
+                      stream: cloudOnly && r.isStreamable ? "/media/\(key)/stream" : nil,
+                      thumb: (hasFinal || hasRaw || fm.fileExists(atPath: r.thumbURL.path)) ? "/media/\(key)/thumb.jpg" : nil,
+                      log: fm.fileExists(atPath: r.logURL.path) ? "/media/\(key)/log" : nil)
+    }
+}
+
+extension UUID {
+    /// Recording ids in URLs and JSON: lowercase. Parsing accepts either case.
+    var apiID: String { uuidString.lowercased() }
+}
+
+struct RecorderStateDTO: Encodable, Sendable, Equatable {
+    struct Mic: Encodable, Sendable, Equatable { let level: Double; @Null var warning: String? }
+    let phase: String
+    @Null var countdown: Int?
+    let elapsed: Double
+    let elapsedText: String
+    @Null var lastError: String?
+    let mic: Mic
+
+    /// Equal apart from the clock and the mic level, which change all the time.
+    func sameExceptTicking(_ o: RecorderStateDTO) -> Bool {
+        phase == o.phase && countdown == o.countdown && lastError == o.lastError && mic.warning == o.mic.warning
+    }
+}
+
+struct PermissionsDTO: Codable, Sendable, Equatable {
+    let screen: String
+    let microphone: String
+    let camera: String
+}
+
+struct SourcesDTO: Encodable, Sendable {
+    struct Display: Encodable, Sendable { let id: UInt32; let name: String; let width: Int; let height: Int }
+    struct Window: Encodable, Sendable { let id: UInt32; let app: String; let title: String }
+    struct Mic: Encodable, Sendable { let id: String; let name: String; let isDefault: Bool }
+    struct Camera: Encodable, Sendable { let id: String; let name: String }
+    let displays: [Display]
+    let windows: [Window]
+    let mics: [Mic]
+    let cameras: [Camera]
+}
+
+struct StorageDTO: Encodable, Sendable {
+    struct Local: Encodable, Sendable { let usedBytes: Int64; let freeBytes: Int64; let count: Int }
+    struct Drive: Encodable, Sendable { let usedBytes: Int64; @Null var limitBytes: Int64?; let appBytes: Int64; let appCount: Int }
+    struct S3: Encodable, Sendable { let usedBytes: Int64; let count: Int }
+    let local: Local
+    @Null var drive: Drive?
+    @Null var s3: S3?
+    let errors: [String: String]
+}
+
+struct AboutDTO: Encodable, Sendable {
+    struct FFmpegInfo: Encodable, Sendable { let path: String; let version: String }
+    struct Folders: Encodable, Sendable { let recordings: String; let support: String }
+    var apiVersion = 1
+    let version: String
+    @Null var ffmpeg: FFmpegInfo?
+    let folders: Folders
+    let port: Int
+    var docs = "https://docs.phuzle.com/macrec"
+}
+
+struct HelloDTO: Encodable, Sendable { let state: RecorderStateDTO; let permissions: PermissionsDTO }
+struct LibraryDTO: Encodable, Sendable { let items: [RecordingDTO] }
+struct TestResultDTO: Encodable, Sendable { let ok: Bool; let message: String }
+struct PermissionRequestDTO: Encodable, Sendable { let permissions: PermissionsDTO; let openedSystemSettings: Bool }

@@ -31,6 +31,11 @@ final class SourceCatalog: ObservableObject {
         }
         return "Display \(d.displayID)"
     }
+    /// The display's own name ("Built-in Retina Display"), without the size.
+    static func displayName(_ d: SCDisplay) -> String {
+        NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == d.displayID })?
+            .localizedName ?? "Display \(d.displayID)"
+    }
     static func name(_ w: SCWindow) -> String {
         "\(w.owningApplication?.applicationName ?? "App") — \(w.title ?? "")"
     }

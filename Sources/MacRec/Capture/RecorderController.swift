@@ -3,6 +3,7 @@ import AppKit
 import ScreenCaptureKit
 import SwiftUI
 import Carbon.HIToolbox
+import Combine
 
 @MainActor
 final class RecorderController: ObservableObject {
@@ -52,11 +53,27 @@ final class RecorderController: ObservableObject {
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%02d:%02d", t / 60, t % 60)
     }
 
+    private var shortcutWatch: AnyCancellable?
+
+    /// Registers the record and pause shortcuts from Settings, and registers them again whenever they change
+    /// (from the API, or anywhere else that edits `SettingsStore.s`).
     func installHotKeys() {
-        hotkeys.register(keyCode: kVK_ANSI_R, modifiers: cmdKey | shiftKey, id: 1) { [weak self] in
+        registerHotKeys(store.s)
+        guard shortcutWatch == nil else { return }
+        shortcutWatch = store.$s.map { [$0.recordShortcut.string, $0.pauseShortcut.string] }.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in
+                // $s publishes before the new value is stored; read it on the next turn.
+                DispatchQueue.main.async { MainActor.assumeIsolated { guard let self else { return }; self.registerHotKeys(self.store.s) } }
+            }
+    }
+
+    private func registerHotKeys(_ s: AppSettings) {
+        hotkeys.unregisterAll()
+        let rec = s.recordShortcut, pause = s.pauseShortcut
+        hotkeys.register(keyCode: rec.keyCode, modifiers: rec.carbonModifiers, id: 1) { [weak self] in
             Task { @MainActor in await self?.toggle() }
         }
-        hotkeys.register(keyCode: kVK_ANSI_P, modifiers: cmdKey | shiftKey, id: 2) { [weak self] in
+        hotkeys.register(keyCode: pause.keyCode, modifiers: pause.carbonModifiers, id: 2) { [weak self] in
             Task { @MainActor in self?.togglePause() }
         }
     }
@@ -168,6 +185,30 @@ final class RecorderController: ObservableObject {
             }
         }
     }
+
+    /// Starts a recording without waiting for the countdown or the capture to begin (the web UI's Record button).
+    /// `region` always opens the region picker, even when a region was picked before.
+    func startDetached(mode: CaptureMode?, displayID: CGDirectDisplayID?, windowID: CGWindowID?) {
+        guard state == .idle else { return }
+        if let displayID { selectedDisplayID = displayID }
+        if let windowID { selectedWindowID = windowID }
+        if (mode ?? store.s.captureMode) == .region { region = nil }
+        Task { await start(mode: mode) }
+    }
+
+    /// The phase names used by the API.
+    var phase: (name: String, countdown: Int?) {
+        switch state {
+        case .idle: return ("idle", nil)
+        case .countdown(let n): return ("countdown", n)
+        case .recording: return ("recording", nil)
+        case .paused: return ("paused", nil)
+        case .finishing: return ("finishing", nil)
+        }
+    }
+
+    func pause() { if state == .recording { togglePause() } }
+    func resume() { if state == .paused { togglePause() } }
 
     func cancelCountdown() {
         countdownTask?.cancel(); countdownTask = nil

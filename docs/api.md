@@ -16,6 +16,10 @@ as the code that needs the change. `GET /api/about` returns `apiVersion: 1`.
   `message` is plain words for the user; `fix` says what to do, if anything.
   Codes used: `unauthorized`, `forbidden_host`, `forbidden_origin`, `not_found`, `bad_request`,
   `busy` (a job is already running for that item), `permission_missing`, `not_configured`, `internal`.
+  HTTP status by code: `unauthorized` 401; `forbidden_host`, `forbidden_origin`, `permission_missing` 403;
+  `not_found` 404; `bad_request` 400; `busy`, `not_configured` 409; `internal` 500. Unknown routes are
+  `404 not_found` (JSON, also for unknown `/media` paths).
+- Recording ids are lowercase UUIDs in JSON and URLs; routes accept either case.
 
 ## Access
 
@@ -30,7 +34,11 @@ as the code that needs the change. `GET /api/about` returns `apiVersion: 1`.
    `403 forbidden_host`. `POST`/`PUT`/`PATCH`/`DELETE` need an `Origin` matching the `Host`,
    otherwise `403 forbidden_origin`. No CORS headers.
 5. Development only (DEBUG builds, never release builds): `MACREC_DEV_ORIGIN=http://localhost:5173`
-   also allows that origin, so the Vite dev server can proxy to a running app.
+   also allows that origin, so the Vite dev server can proxy to a running app. Its host
+   (`localhost:5173`) is then also an allowed `Host`, so the proxy works with or without `changeOrigin`.
+6. Development: `MacRec --print-web-url` prints a sign-in link on stdout once the server listens (for
+   `curl` or a browser). `MACREC_PROFILE=<name>` keeps settings, the library and Keychain secrets apart
+   from the normal app's, so a test build can't touch real data.
 
 ## Types (TypeScript notation)
 
@@ -61,7 +69,7 @@ interface Recording {
     final: string | null;      // "/media/<id>/final" when hasFinal
     raw: string | null;        // "/media/<id>/raw" when hasRaw
     stream: string | null;     // "/media/<id>/stream" when cloudOnly and streamable
-    thumb: string | null;      // "/media/<id>/thumb.jpg", null when no local file
+    thumb: string | null;      // "/media/<id>/thumb.jpg"; null when there's no local file and no cached thumbnail
     log: string | null;        // "/media/<id>/log" when process.log exists
   };
 }
@@ -134,7 +142,9 @@ interface Settings {
   driveClientId: string;
   driveFolderId: string;
   driveShareAnyone: boolean;
-  // Shortcuts ("cmd+shift+r" style; keys: cmd, shift, opt, ctrl, then one key)
+  // Shortcuts ("cmd+shift+r" style; keys: cmd, shift, opt, ctrl, then one key). At least one of cmd, opt,
+  // ctrl. Keys: a-z, 0-9, f1-f12, space, - = [ ] ; ' , . / \ `. Stored and returned in that canonical order
+  // ("shift+cmd+R" comes back as "cmd+shift+r"). Changing one re-registers the global shortcut at once.
   shortcutRecord: string;
   shortcutPause: string;
   // App
@@ -173,25 +183,25 @@ interface About {
 | `POST /api/record/{stop,pause,resume,cancel}` | | `RecorderState` (`cancel` = cancel the countdown) |
 | `GET /api/sources` | | `Sources` |
 | `GET /api/permissions` | | `Permissions` |
-| `POST /api/permissions/{screen,microphone,camera}/request` | | `{ permissions: Permissions, openedSystemSettings: boolean }` |
+| `POST /api/permissions/{screen,microphone,camera}/request` | | `{ permissions: Permissions, openedSystemSettings: boolean }`. `unknown`: shows the macOS prompt; `denied`: opens the right page of System Settings; `granted`: nothing. Screen access usually needs a relaunch before it reads as granted. |
 | `GET /api/settings` | | `Settings` |
-| `PATCH /api/settings` | any subset of `Settings` | `Settings`; unknown keys or bad values → `400 bad_request` naming the key |
+| `PATCH /api/settings` | any subset of `Settings` | `Settings`; unknown keys or bad values → `400 bad_request` naming the key. All or nothing. Checked: `fps` 30 or 60, `countdown` 0–10, `zoomLevel` 1.2–3, `s3PresignHours` 1–168, enums by slug, paths absolute (`rnnoiseModelPath` may be `""`), the two shortcuts different. `secrets` is ignored. `recordingsFolder` is created if missing (400 if it can't be); a refused `launchAtLogin` is `500 internal` with a `fix`. |
 | `PUT /api/secrets/s3` | `{ secret: string }` (`""` clears it) | `{ s3Secret: boolean }` |
 | `PUT /api/secrets/drive` | `{ clientSecret: string }` | `{ driveClientSecret: boolean }` |
-| `POST /api/drive/connect` | | `{ started: true }`; opens Google sign-in in the browser; `settings` event when done |
+| `POST /api/drive/connect` | | `{ started: true }`; opens Google sign-in in the browser; `settings` and `driveConnect` events when done. `409 not_configured` without a client ID, `409 busy` while a sign-in is already open. |
 | `POST /api/drive/disconnect` | | `Settings` |
 | `POST /api/test/{s3,drive}` | | `{ ok: boolean, message: string }` |
 | `GET /api/storage` | | `Storage` |
 | `GET /api/library` | | `{ items: Recording[] }`, newest first |
 | `GET /api/library/:id` | | `Recording` |
-| `PATCH /api/library/:id` | `{ title?: string, starred?: boolean, trim?: { start, end } \| null }` | `Recording` |
-| `POST /api/library/:id/process` | `{ skipRnnoise?: boolean, profile?: "share"\|"web"\|"archive" }` | `Recording` (job started) |
-| `POST /api/library/:id/upload` | `{ destinations?: Destination[] }` | `Recording` |
-| `POST /api/library/:id/{download,cancel,reveal,copy-link}` | | `Recording` |
-| `DELETE /api/library/:id?cloud=1` | | `204`; `cloud=1` also deletes the uploaded copies. No confirmation dialog on the Mac: the web UI asks. |
-| `GET /media/:id/{final,raw}` | | the file; supports `Range` (206) so `<video>` can seek |
+| `PATCH /api/library/:id` | `{ title?: string, starred?: boolean, trim?: { start, end } \| null }` | `Recording`. `title` non-empty; `trim` in seconds of the raw capture, `0 ≤ start < end ≤ duration`. Other keys → `400`. Trim takes effect on the next `process`. |
+| `POST /api/library/:id/process` | `{ skipRnnoise?: boolean, profile?: "share"\|"web"\|"archive" }` | `Recording` (job started, `status: "processing"`). `profile` applies to this run only. `409 busy` if a job is running; `400` if the raw capture isn't on this Mac; `409 not_configured` without ffmpeg. |
+| `POST /api/library/:id/upload` | `{ destinations?: Destination[] }` | `Recording`. Default: every destination on in Settings. `409 not_configured` when none is on or one isn't set up; `409 busy`. |
+| `POST /api/library/:id/{download,cancel,reveal,copy-link}` | | `Recording`. `copy-link` puts `shareLink` on the Mac's clipboard (`400` when there's none); `reveal` shows the file in Finder (`400` when cloud-only); `download` needs a stored cloud id (`400`); `cancel` is a no-op when idle. |
+| `DELETE /api/library/:id?cloud=1` | | `204`; `cloud=1` also deletes the uploaded copies. No confirmation dialog on the Mac: the web UI asks. Local files go to the Trash. Without `cloud=1` the cloud copies stay, even for a cloud-only item (it only leaves the library). If a cloud delete fails: `500 internal`, the item stays with `error` set. `409 busy` while a job runs. |
+| `GET /media/:id/{final,raw}` | | the file; supports `Range` (206) so `<video>` can seek. One range per request (`bytes=a-b`, `a-`, `-n`); several ranges get the whole file (200); out of range is `416` with `Content-Range: bytes */<size>`. |
 | `GET /media/:id/stream` | | `302` to a presigned S3 URL, or proxies Drive with `Range` |
-| `GET /media/:id/thumb.jpg` | | JPEG, made once and cached in the recording folder |
+| `GET /media/:id/thumb.jpg` | | JPEG (up to 640×400), made once and cached as `thumb.jpg` in the recording folder; made again when the video is newer (after a re-export) |
 | `GET /media/:id/log` | | `text/plain` (`process.log`) |
 | `GET /api/events` | | Server-Sent Events, below |
 
@@ -209,6 +219,7 @@ Each message is `event: <name>` and `data: <json>`. On connect the server first 
 | `removed` | `{ id: string }` | an item left the library |
 | `permissions` | `Permissions` | a permission changed (checked every 2 s while a client is connected) |
 | `settings` | `Settings` | settings changed (from anywhere, including the menu bar) |
+| `driveConnect` | `{ ok: boolean, message: string }` | Google sign-in (`POST /api/drive/connect`) finished or failed |
 
 Also a comment line (`: ping`) every 15 s to keep the connection open.
 

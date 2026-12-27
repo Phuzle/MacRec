@@ -109,6 +109,10 @@ struct AppSettings: Codable, Equatable {
     var driveClientID = ""
     var driveFolderID = ""
     var driveShareAnyone = true
+
+    // Added for the 0.2 API. Optional / DefaultFalse so settings saved by older builds still load.
+    var shortcutRecord: String?               // "cmd+shift+r" style; nil = the default
+    var shortcutPause: String?
 }
 
 extension AppSettings {
@@ -134,15 +138,39 @@ extension AppSettings {
     }
 }
 
-struct Secrets: Codable {
+extension AppSettings {
+    static let defaultRecordShortcut = "cmd+shift+r"
+    static let defaultPauseShortcut = "cmd+shift+p"
+    var recordShortcut: Shortcut { shortcutRecord.flatMap(Shortcut.init) ?? Shortcut(Self.defaultRecordShortcut)! }
+    var pauseShortcut: Shortcut { shortcutPause.flatMap(Shortcut.init) ?? Shortcut(Self.defaultPauseShortcut)! }
+}
+
+struct Secrets: Codable, Equatable {
     var s3Secret = ""
     var driveClientSecret = ""
     var driveRefreshToken = ""
 }
 
+/// `MACREC_PROFILE=<name>` (development and testing): keep settings, the library, and Keychain secrets apart from
+/// the normal app, so a test build can't touch real data. Unset in normal use.
+enum Profile {
+    static let name: String? = {
+        let v = ProcessInfo.processInfo.environment["MACREC_PROFILE"]?.filter { $0.isLetter || $0.isNumber || $0 == "-" } ?? ""
+        if !v.isEmpty { return v }
+        // `swift test` must never read or migrate the real settings, library or secrets.
+        let proc = ProcessInfo.processInfo.processName
+        if proc == "xctest" || proc.hasPrefix("swiftpm-testing-helper") || proc.hasSuffix("PackageTests") { return "tests" }
+        return nil
+    }()
+    static let bundleID = Bundle.main.bundleIdentifier ?? "dev.phuzle.MacRec"
+    /// UserDefaults for app settings (`.standard` unless a profile is set).
+    nonisolated(unsafe) static let defaults: UserDefaults = name.flatMap { UserDefaults(suiteName: "\(bundleID).\($0)") } ?? .standard
+    static var keychainService: String { name.map { "\(bundleID).\($0)" } ?? bundleID }
+}
+
 enum Paths {
     static var support: URL {
-        let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MacRec")
+        let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(Profile.name.map { "MacRec-\($0)" } ?? "MacRec")
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }
@@ -150,43 +178,90 @@ enum Paths {
     static var defaultRecordings: URL { FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0].appendingPathComponent("MacRec") }
     /// Where new recordings go. Existing ones remember their own parent folder, so changing this never strands them.
     static var recordings: URL {
-        let u = UserDefaults.standard.string(forKey: folderKey).map { URL(fileURLWithPath: $0) } ?? defaultRecordings
+        let u = Profile.defaults.string(forKey: folderKey).map { URL(fileURLWithPath: $0) } ?? defaultRecordings
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }
     static var recordingsDisplay: String { recordings.path.replacingOccurrences(of: NSHomeDirectory(), with: "~") }
+    static var hasCustomRecordings: Bool { Profile.defaults.string(forKey: folderKey) != nil }
+
+    /// Sets where new recordings go (nil = the default). The folder is created if needed and must be writable.
+    static func setRecordings(_ path: String?) throws {
+        guard let path else { Profile.defaults.removeObject(forKey: folderKey); return }
+        let u = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
+        guard u.path.hasPrefix("/") else { throw FolderError("Use an absolute path, such as /Users/you/Movies/MacRec.") }
+        do { try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true) }
+        catch { throw FolderError("Couldn't create \(u.path): \(error.localizedDescription)") }
+        guard FileManager.default.isWritableFile(atPath: u.path) else { throw FolderError("MacRec can't write to \(u.path).") }
+        if u.path == defaultRecordings.standardizedFileURL.path { Profile.defaults.removeObject(forKey: folderKey) }
+        else { Profile.defaults.set(u.path, forKey: folderKey) }
+    }
+    struct FolderError: LocalizedError { let errorDescription: String?; init(_ m: String) { errorDescription = m } }
 }
 
 @MainActor
 final class SettingsStore: ObservableObject {
     static let shared = SettingsStore()
     private let key = "macrec.settings.v1"
-    private var secretsURL: URL { Paths.support.appendingPathComponent("secrets.json") }
 
     @Published var s: AppSettings { didSet { if s != oldValue { save() } } }
-    @Published var secrets: Secrets { didSet { saveSecrets() } }
+    /// Kept in the Keychain (one item, so a re-signed build asks at most once). Never sent by the API.
+    @Published var secrets: Secrets { didSet { if secrets != oldValue { saveSecrets() } } }
+    /// Set when the last Keychain write failed, so Settings can say so.
+    @Published private(set) var secretsError: String?
 
     private init() {
-        if let d = UserDefaults.standard.data(forKey: key), var v = try? JSONDecoder().decode(AppSettings.self, from: d) {
+        if let d = Profile.defaults.data(forKey: key), var v = try? JSONDecoder().decode(AppSettings.self, from: d) {
             // Before 0.1.0, arnndn ran only when a model path was set. Saved settings with a path and no switch keep RNNoise on.
             let saved = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
             if saved?["rnnoiseEnabled"] == nil, !v.rnnoiseModelPath.isEmpty { v.rnnoiseEnabled = true }
             s = v
         } else { s = AppSettings() }
-        if let d = try? Data(contentsOf: Paths.support.appendingPathComponent("secrets.json")),
-           let v = try? JSONDecoder().decode(Secrets.self, from: d) {
-            secrets = v
-        } else { secrets = Secrets() }
+        secrets = SecretsVault.loadMigrating()
     }
 
     private func save() {
-        if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: key) }
+        if let d = try? JSONEncoder().encode(s) { Profile.defaults.set(d, forKey: key) }
     }
-    // Secrets live in a 0600 file (ad-hoc signed sideload builds would re-prompt for Keychain on every rebuild).
     private func saveSecrets() {
-        guard let d = try? JSONEncoder().encode(secrets) else { return }
-        try? d.write(to: secretsURL, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: secretsURL.path)
+        do { try SecretsVault.save(secrets); secretsError = nil }
+        catch { secretsError = error.localizedDescription }
+    }
+}
+
+/// Secrets in the login Keychain. Before 0.2 they lived in a 0600 `secrets.json` in Application Support;
+/// `loadMigrating` moves them over once and deletes the file only after the Keychain write succeeded.
+enum SecretsVault {
+    static let account = "secrets"
+    static var legacyFile: URL { Paths.support.appendingPathComponent("secrets.json") }
+
+    static func loadMigrating(file: URL = legacyFile, service: String = Profile.keychainService) -> Secrets {
+        if let d = try? Data(contentsOf: file), let legacy = try? JSONDecoder().decode(Secrets.self, from: d) {
+            // Anything already in the Keychain wins only where the file has nothing.
+            var merged = (try? read(service: service)) ?? Secrets()
+            if !legacy.s3Secret.isEmpty { merged.s3Secret = legacy.s3Secret }
+            if !legacy.driveClientSecret.isEmpty { merged.driveClientSecret = legacy.driveClientSecret }
+            if !legacy.driveRefreshToken.isEmpty { merged.driveRefreshToken = legacy.driveRefreshToken }
+            do {
+                try save(merged, service: service)
+                guard (try? read(service: service)) == merged else { return merged }   // keep the file unless it reads back
+                try? FileManager.default.removeItem(at: file)
+            } catch {
+                NSLog("MacRec: couldn't move secrets to the Keychain, keeping secrets.json: \(error.localizedDescription)")
+            }
+            return merged
+        }
+        return (try? read(service: service)) ?? Secrets()
+    }
+
+    static func read(service: String = Profile.keychainService) throws -> Secrets? {
+        guard let d = try Keychain.get(service: service, account: account) else { return nil }
+        return try JSONDecoder().decode(Secrets.self, from: d)
+    }
+
+    static func save(_ s: Secrets, service: String = Profile.keychainService) throws {
+        if s == Secrets() { try Keychain.delete(service: service, account: account); return }
+        try Keychain.set(try JSONEncoder().encode(s), service: service, account: account)
     }
 }
 

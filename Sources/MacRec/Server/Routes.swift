@@ -1,0 +1,119 @@
+import Foundation
+import Hummingbird
+
+/// Every route in docs/api.md.
+enum Routes {
+    static func register(on router: Router<BasicRequestContext>, hub: EventHub, access: AccessControl, assets: WebAssets) {
+        let api = router.group("api")
+
+        api.get("about") { _, _ in APIJSON.response(await Backend.about(port: access.port)) }
+        api.get("state") { _, _ in APIJSON.response(await Backend.state()) }
+
+        api.post("record/start") { req, ctx in
+            let b = try await req.json(Backend.StartBody.self, context: ctx)
+            return APIJSON.response(try await Backend.start(b))
+        }
+        api.post("record/stop") { _, _ in APIJSON.response(await Backend.stop()) }
+        api.post("record/pause") { _, _ in APIJSON.response(await Backend.pause()) }
+        api.post("record/resume") { _, _ in APIJSON.response(await Backend.resume()) }
+        api.post("record/cancel") { _, _ in APIJSON.response(await Backend.cancel()) }
+
+        api.get("sources") { _, _ in APIJSON.response(await Backend.sources()) }
+        api.get("permissions") { _, _ in APIJSON.response(await Backend.permissions()) }
+        api.post("permissions/:kind/request") { _, ctx in
+            APIJSON.response(try await Backend.requestPermission(try ctx.parameters.require("kind")))
+        }
+
+        api.get("settings") { _, _ in APIJSON.response(await Backend.settings()) }
+        api.patch("settings") { req, ctx in
+            let patch = try await req.json(JSONValue.self, context: ctx)
+            guard let o = patch.object else { throw APIError(.bad_request, "Send an object with the settings to change.", fix: nil) }
+            return APIJSON.response(try await Backend.patchSettings(o))
+        }
+
+        struct S3Secret: Decodable { let secret: String }
+        struct DriveSecret: Decodable { let clientSecret: String }
+        struct S3Flag: Encodable { let s3Secret: Bool }
+        struct DriveFlag: Encodable { let driveClientSecret: Bool }
+        api.put("secrets/s3") { req, ctx in
+            let b = try await req.json(S3Secret.self, context: ctx)
+            return APIJSON.response(S3Flag(s3Secret: try await Backend.setS3Secret(b.secret).s3Secret))
+        }
+        api.put("secrets/drive") { req, ctx in
+            let b = try await req.json(DriveSecret.self, context: ctx)
+            return APIJSON.response(DriveFlag(driveClientSecret: try await Backend.setDriveSecret(b.clientSecret).driveClientSecret))
+        }
+
+        struct Started: Encodable { let started: Bool }
+        api.post("drive/connect") { _, _ in
+            try await Backend.connectDrive(hub: hub)
+            return APIJSON.response(Started(started: true))
+        }
+        api.post("drive/disconnect") { _, _ in APIJSON.response(await Backend.disconnectDrive()) }
+        api.post("test/:which") { _, ctx in APIJSON.response(try await Backend.test(try ctx.parameters.require("which"))) }
+        api.get("storage") { _, _ in APIJSON.response(await Backend.storage()) }
+
+        // Library
+        api.get("library") { _, _ in APIJSON.response(await Backend.library()) }
+        api.get("library/:id") { _, ctx in APIJSON.response(try await Backend.get(try ctx.parameters.require("id"))) }
+        api.patch("library/:id") { req, ctx in
+            let id = try ctx.parameters.require("id")
+            guard let o = try await req.json(JSONValue.self, context: ctx).object else {
+                throw APIError(.bad_request, "Send an object with title, starred or trim.", fix: nil)
+            }
+            return APIJSON.response(try await Backend.patch(id, o))
+        }
+        api.post("library/:id/process") { req, ctx in
+            let id = try ctx.parameters.require("id")
+            let b = try await req.json(Backend.ProcessBody.self, context: ctx)
+            return APIJSON.response(try await Backend.process(id, b))
+        }
+        api.post("library/:id/upload") { req, ctx in
+            let id = try ctx.parameters.require("id")
+            let b = try await req.json(Backend.UploadBody.self, context: ctx)
+            return APIJSON.response(try await Backend.upload(id, b))
+        }
+        api.post("library/:id/download") { _, ctx in APIJSON.response(try await Backend.download(try ctx.parameters.require("id"))) }
+        api.post("library/:id/cancel") { _, ctx in APIJSON.response(try await Backend.cancelJob(try ctx.parameters.require("id"))) }
+        api.post("library/:id/reveal") { _, ctx in APIJSON.response(try await Backend.reveal(try ctx.parameters.require("id"))) }
+        api.post("library/:id/copy-link") { _, ctx in APIJSON.response(try await Backend.copyLink(try ctx.parameters.require("id"))) }
+        api.delete("library/:id") { req, ctx in
+            let cloud = ["1", "true"].contains(req.uri.queryParameters["cloud"].map(String.init) ?? "")
+            try await Backend.delete(try ctx.parameters.require("id"), cloud: cloud)
+            return Response(status: .noContent)
+        }
+
+        api.get("events") { req, _ in
+            let mic = req.uri.queryParameters["micPreview"] == "1"
+            let hello = SSE.frame("hello", HelloDTO(state: await Backend.state(), permissions: await Backend.permissions()))
+            return hub.response(micPreview: mic, hello: hello)
+        }
+
+        // Media
+        let media = router.group("media")
+        for kind in ["final", "raw", "log"] {
+            media.get(":id/\(kind)") { req, ctx in
+                guard case .file(let url, let type) = try await Backend.mediaFile(try ctx.parameters.require("id"), kind) else {
+                    throw APIError(.not_found, "No such file.", fix: nil)
+                }
+                return try await FileResponder.respond(file: url, request: req, context: ctx, contentType: type)
+            }
+        }
+        media.get(":id/stream") { req, ctx in
+            switch try await Backend.stream(try ctx.parameters.require("id")) {
+            case .redirect(let u): return Response(status: .found, headers: [.location: u.absoluteString, .cacheControl: "no-store"])
+            case .proxy(let u, let h): return try await RemoteProxy.response(url: u, headers: h, range: req.headers[.range])
+            case .file(let u, let t): return try await FileResponder.respond(file: u, request: req, context: ctx, contentType: t)
+            }
+        }
+        media.get(":id/thumb.jpg") { req, ctx in
+            let url = try await Backend.thumb(try ctx.parameters.require("id"))
+            return try await FileResponder.respond(file: url, request: req, context: ctx, contentType: "image/jpeg")
+        }
+
+        // Unknown API paths are JSON 404s; everything else is the web UI.
+        api.on("**", method: .get) { _, _ -> Response in throw APIError(.not_found, "No such route.", fix: nil) }
+        router.get("/") { req, ctx in try await assets.respond(req, context: ctx) }
+        router.get("**") { req, ctx in try await assets.respond(req, context: ctx) }
+    }
+}

@@ -25,4 +25,11 @@ final class HotKeys {
                             GetApplicationEventTarget(), 0, &ref)
         refs.append(ref)
     }
+
+    /// Drops every shortcut registered so far (before registering changed ones).
+    func unregisterAll() {
+        for r in refs { if let r { UnregisterEventHotKey(r) } }
+        refs = []
+        Self.handlers = [:]
+    }
 }

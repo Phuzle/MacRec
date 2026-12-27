@@ -149,6 +149,17 @@ extension DriveClient {
 }
 
 extension DriveClient {
+    /// Checks the sign-in still works; returns the account's email address when Google gives it.
+    func test() async throws -> String? {
+        var req = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)")!)
+        req.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization")
+        let (d, r) = try await session.data(for: req)
+        let code = (r as! HTTPURLResponse).statusCode
+        guard code == 200 else { throw UploadError.http(code, String(data: d, encoding: .utf8) ?? "") }
+        let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+        return (j?["user"] as? [String: Any])?["emailAddress"] as? String
+    }
+
     /// Account quota plus the size and count of the files MacRec created (drive.file scope only sees those).
     func usage() async throws -> (used: Int64, limit: Int64?, appBytes: Int64, appCount: Int) {
         func get(_ url: String) async throws -> [String: Any] {

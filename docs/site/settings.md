@@ -3,22 +3,36 @@ title: Settings
 description: Every MacRec setting, what it does and its default.
 ---
 
-<!-- check against 0.2 build -->
+Open Settings from the menu with **Settings…** (**⌘,**). It opens in your browser, with the sections in the sidebar. Changes are saved as you make them. Settings you change in the menu, such as the microphone, show here at once.
 
-Open Settings from the menu with **Settings…** (**⌘,**). It opens in your browser, with the sections in a sidebar. Changes are saved as you make them. Settings you change in the menu, such as the microphone, show here at once.
+<!-- check against 0.2 build --> <!-- Settings… still opens the SwiftUI settings window until AppRouter points to the web UI. -->
 
 ## Recording
 
+**Capture**
+
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Default mode | Display | What **Record** and the shortcut record: Display, Window or Region |
+| Record | Whole display | What **New recording** and **⌘⇧R** record: Whole display, One window or A region. The menu can pick each time. |
 | Frame rate | 60 fps | 30 or 60 frames a second |
-| Codec | HEVC | HEVC makes smaller files; H.264 plays everywhere. Both use the Mac's hardware encoder. |
-| Scale | Native | Record at full Retina pixels, or at most 4K, 1440p or 1080p |
-| Countdown | 3 s | Seconds before recording starts, 0 to 10 |
-| Show cursor | On | Show the cursor in the video |
-| Click highlight | On | Show a ripple where you click (drawn during [auto-zoom](processing.md#auto-zoom)) |
+| Codec | HEVC (smaller) | HEVC files are about half the size; H.264 plays on older devices. Both use the Mac's hardware encoder. |
+| Resolution | Native (full pixels) | Record at full Retina pixels, or at most 4K, 1440p or 1080p |
+| Countdown | 3 s | Seconds before recording starts: none, or 1 to 10 |
+
+**On screen**
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Show the pointer | On | Show the pointer in the video |
+| Highlight clicks | On | Show a ripple where you click (drawn during [auto-zoom](processing.md#auto-zoom)) |
 | Camera bubble | Off | Show your camera in a round bubble. See [Recording](recording.md#camera-bubble). |
+
+**App**
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Open MacRec at login | Off | Start MacRec when you log in, so the shortcuts always work |
+| Notify me when a recording is ready or uploaded | On | Show a notification when an export or an upload finishes |
 
 ## Audio
 
@@ -26,26 +40,40 @@ Open Settings from the menu with **Settings…** (**⌘,**). It opens in your br
 | --- | --- |
 | ![Settings › Audio](images/settings-audio-light.png) | ![Settings › Audio in dark mode](images/settings-audio-dark.png) |
 
+**Sources**
+
 | Setting | Default | What it does |
 | --- | --- | --- |
-| System audio | On | Record the sound your Mac plays, as its own track |
+| System audio | On | Record what your Mac plays, such as calls and videos, as its own track |
 | Microphone | On | Record your mic, as its own track |
-| Device | System default | Which microphone. The level meter shows if it hears you. |
-| Live clean | Off | Also save a mic track cleaned while you record, as an extra track in `raw.mov` |
-| Echo cancellation | On | Take speaker echo out of the mic. See [Echo cancellation](processing.md#echo-cancellation). |
-| Clean audio | On | Denoise and even out each track. See [Audio cleanup](processing.md#audio-cleanup). |
-| RNNoise (experimental) | Off | A stronger speech denoiser that can make processing fail. See [RNNoise](processing.md#rnnoise-experimental). |
-| RNNoise model | empty | Path to an `.rnnn` model. Empty uses the model MacRec ships with. |
-| Normalize loudness | On | Bring the audio to −16 LUFS |
-| Trim silence | Off | Remove long pauses from the audio |
+| Microphone device | System default | Which microphone |
+| Level | | A meter that listens to the mic while this page is open. Nothing is recorded. |
+
+**While recording**
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Also save a live-cleaned mic track | Off | An extra track in `raw.mov`: the mic, cleaned while you record |
+
+**Cleanup** (applied when the recording is exported)
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Remove speaker echo | On | Takes the other side of a call out of your mic. See [Echo cancellation](processing.md#echo-cancellation). |
+| Clean up my voice | On | Removes noise, evens out the level and adds clarity. See [Audio cleanup](processing.md#audio-cleanup). |
+| RNNoise (experimental) | Off | A stronger noise filter that can fail on some recordings. See [RNNoise](processing.md#rnnoise-experimental). |
+| RNNoise model | empty | Path to an `.rnnn` file. Empty uses the model that comes with MacRec. |
+| Even loudness | On | Brings the audio to −16 LUFS |
+| Trim long silences | Off | Removes long pauses from the audio only. See [Loudness and silence](processing.md#loudness-and-silence). |
+| Mix into one track | On | Not used yet: the export always has one mixed track. |
 
 ## Auto-zoom
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Auto-zoom | On | Zoom in on clicks during processing |
-| Zoom level | 1.8× | 1.2× to 3× |
-| Only bursts | Off | Zoom only when several clicks come close together |
+| Zoom into clicks | On | Zoom in on clicks during the export, following the pointer |
+| Zoom level | 1.8× | How close it gets: 1.2× to 3× |
+| Only on bursts of clicks | Off | Zoom only when there are two or more clicks within 2 seconds |
 
 See [Auto-zoom](processing.md#auto-zoom).
 
@@ -53,8 +81,8 @@ See [Auto-zoom](processing.md#auto-zoom).
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Process automatically | On | Process each recording as soon as it stops |
-| Export profile | Share | Share, Web or Archive. See [Export profiles](processing.md#export-profiles). |
+| Export automatically | On | Export each recording right after you stop. Off leaves it for later. |
+| Default profile | Share | Share, Web or Archive. See [Export profiles](processing.md#export-profiles). |
 
 ## Uploads
 
@@ -62,45 +90,49 @@ See [Auto-zoom](processing.md#auto-zoom).
 | --- | --- |
 | ![Settings › Uploads](images/settings-uploads-light.png) | ![Settings › Uploads in dark mode](images/settings-uploads-dark.png) |
 
+**S3-compatible storage** and **Google Drive** each have a switch, **Upload to S3** and **Upload to Google Drive**, and their own fields. The fields are explained in [S3](uploads/s3.md) and [Google Drive](uploads/google-drive.md). Each has a **Test** button under **Check the connection**.
+
+**After export**
+
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Google Drive | Off | Upload to Google Drive. See [Google Drive](uploads/google-drive.md). |
-| S3-compatible storage | Off | Upload to S3, R2, B2, MinIO and others. See [S3](uploads/s3.md). |
-| Upload automatically | Off | Upload each recording after processing |
-| After upload | Keep everything | What to do with the files on this Mac once every upload worked: keep everything; delete the raw recording and keep the export; or delete both and play from the cloud |
-| Ask before deleting | On | Ask before the "after upload" choice deletes files |
-| Copy link after upload | On | Put the link on the clipboard when an upload finishes |
-| Copy link from | The first destination | With both destinations on, whose link to copy |
+| Upload automatically | Off | Upload each recording after its export. Needs at least one destination. |
+| Copy the link when the upload is done | On | Put the link on the clipboard |
+| Link to copy | | With both destinations on: copy the S3 link or the Google Drive link |
 
-Each destination has a **Test** button that checks the connection with the details you entered.
+**After every destination has it**: what happens to the files on this Mac.
+
+| Choice | What it does |
+| --- | --- |
+| Keep everything (default) | The raw capture and the export stay on this Mac |
+| Delete the raw capture | Keeps the exported video. You can't export it again. |
+| Delete the local copy | The recording plays from the cloud. **Download to this Mac** brings it back. |
+
+Secrets, such as the S3 secret key and the Google Drive client secret, are kept in your login Keychain. After you save one, Settings shows only whether it is set, never the secret itself.
 
 ## Shortcuts
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Record | **⌘⇧R** | Start, stop, or cancel the countdown |
-| Pause | **⌘⇧P** | Pause or resume |
+| Start or stop recording | **⌘⇧R** | Start, stop, or cancel the countdown |
+| Pause or resume | **⌘⇧P** | Pause or resume |
 
-A shortcut is one or more of ⌘, ⇧, ⌥ and ⌃, plus one key. If another app already uses it, pick another.
+Click a shortcut, then press the new keys. **Esc** keeps the old one. A shortcut needs at least one of ⌘, ⌥ or ⌃, and can add ⇧. These shortcuts work in every app, so pick keys that other apps don't use.
 
 ## Storage
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Recordings folder | `~/Movies/MacRec` | Where new recordings go. Recordings you already made stay where they are, and the library still finds them. |
+| Recordings folder | `~/Movies/MacRec` | Where new recordings go. **Choose…** picks another folder. Recordings you already made stay where they are, and the library still finds them. |
+| Ask before deleting files after an upload | On | Ask before the **After every destination has it** choice deletes files |
 
-This section also shows how much space recordings use on this Mac and in the cloud.
+**Space used** shows how much room recordings take on this Mac and in each destination.
 
 ## About
 
-- MacRec's version
-- the ffmpeg that MacRec found, with its path and version
-- each permission, with **Fix** next to one that is missing
-- logs, and a link to these docs
-
-## Other settings
-
-| Setting | Default | What it does |
-| --- | --- | --- |
-| Launch at login | set in Welcome | Start MacRec when you log in, so the shortcuts always work |
-| Notify when done | On | Show a notification when processing or an upload finishes |
+- **Version**: MacRec's version
+- **ffmpeg**: the version and path that MacRec found, or how to install it
+- **Address**: the web UI's address on this Mac
+- **Permissions**: Screen Recording, Microphone and Camera, each with its state and a button to allow it or open System Settings
+- **Files**: **Show** opens the recordings folder, or the folder with logs and app data
+- **Help**: a link to these docs, and **First-run setup**, which opens the Welcome page again

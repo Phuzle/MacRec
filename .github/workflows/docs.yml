@@ -7,8 +7,9 @@ name: Docs
 # Not on yet. The check job is off (if: false) until both of these are true:
 #   - content/sources.json in Phuzle/docs lists "macrec": { "repo": "Phuzle/MacRec" }.
 #     The reusable workflow refuses a slug that isn't listed, even with check-only.
-#   - every image the pages link to is in docs/site/images (web UI screenshots and
-#     the native menu, HUD and region picker). The check fails on a missing image.
+#   - every image the pages link to is in docs/site/images. The web UI screenshots are
+#     there; menu.png, hud.png and region.png (the native menu, HUD and region picker)
+#     are not yet. The check fails on a missing image.
 # Then delete the "if: false" line.
 #
 # Publishing is left out until the owner adds the deploy key. To turn it on, add the

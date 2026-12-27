@@ -3,8 +3,6 @@ title: Install MacRec
 description: Install MacRec with Homebrew, give it the permissions it needs, check ffmpeg, and update or remove it.
 ---
 
-<!-- check against 0.2 build -->
-
 MacRec needs macOS 15 (Sequoia) or later, on Apple silicon or Intel.
 
 ## Homebrew
@@ -15,16 +13,18 @@ brew install --cask phuzle/tap/macrec
 
 The cask also installs ffmpeg, which MacRec uses to process recordings. Then open MacRec from Applications. Its icon appears in the menu bar, and the first time it opens the Welcome page in your browser.
 
+<!-- check against 0.2 build --> <!-- First run still opens the SwiftUI Welcome window until AppRouter points to the web UI. -->
+
 > [!NOTE]
 > Releases are signed with MacRec's own certificate but are not notarized by Apple. The cask removes the quarantine flag, so macOS opens the app without a warning. See [Unsigned builds](troubleshooting.md#macos-says-the-app-cant-be-opened) if you install it another way.
 
 ## Permissions
 
-macOS asks before an app can see your screen or hear your microphone. The Welcome page walks you through each one and shows when it is granted.
+macOS asks before an app can see your screen or hear your microphone. The Welcome page walks you through each one. Each step shows **Allowed** as soon as macOS grants it.
 
 | Permission | Needed for | Required |
 | --- | --- | --- |
-| Screen & System Audio Recording | The video and the system-audio track | Yes |
+| Screen & System Audio Recording | The video and the sound your Mac plays | Yes |
 | Microphone | Your voice | Yes |
 | Camera | The camera bubble | Only if you use it |
 
@@ -43,7 +43,7 @@ MacRec looks for ffmpeg in `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`.
 brew install ffmpeg
 ```
 
-Settings › About shows the ffmpeg path and version that MacRec found. <!-- check against 0.2 build -->
+Settings › About shows the ffmpeg version and path that MacRec found.
 
 ## Update
 
@@ -59,10 +59,12 @@ Every release is signed with the same certificate, so macOS keeps your permissio
 brew uninstall --cask macrec
 ```
 
-This removes the app. Your recordings in `~/Movies/MacRec` stay. To also remove the library list, settings and saved upload keys:
+This removes the app. Your recordings in `~/Movies/MacRec` stay. To also remove the library list and settings:
 
 ```bash
 brew uninstall --zap --cask macrec
 ```
 
 `--zap` deletes `~/Library/Application Support/MacRec` and MacRec's preferences. It does not delete your recordings or anything you uploaded.
+
+Your S3 secret key and Google Drive sign-in are kept in your login Keychain, and `--zap` leaves them there. To remove them, open Keychain Access, search for **MacRec upload credentials**, and delete that item.

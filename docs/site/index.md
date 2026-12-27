@@ -3,14 +3,14 @@ title: MacRec
 description: What MacRec is, what it does with a recording, and where to start.
 ---
 
-<!-- check against 0.2 build -->
-
 MacRec records your screen on a Mac. It lives in the menu bar. You start a recording from the menu or with a shortcut, and when you stop, MacRec cleans up the audio, zooms in where you clicked, and can upload the video and copy a link.
 
 Everything runs on your Mac. Recordings stay in a folder on your disk until you upload them to storage that you choose.
 
 > [!NOTE]
-> MacRec is in development. These pages describe version 0.2, where the library and settings open in your browser and the menu bar is a native menu.
+> MacRec is in development. These pages describe version 0.2: a native menu in the menu bar, and the library, settings and Welcome pages in your browser. In current development builds, **Open MacRec**, **Settings…** and the first-run Welcome still open the app's own windows. A coming build points them to the web UI.
+
+<!-- check against 0.2 build --> <!-- AppRouter still opens the SwiftUI windows; the next integration PR repoints it to WebUI.open. -->
 
 ## Start here
 
@@ -43,6 +43,7 @@ Everything runs on your Mac. Recordings stay in a folder on your disk until you 
 | --- | --- |
 | Recordings | `~/Movies/MacRec`, one folder per recording. You can change it in [Settings](settings.md#storage). |
 | Library list and settings | `~/Library/Application Support/MacRec` |
-| The web UI | `http://127.0.0.1:7341`, opened from the menu with **Open MacRec** |
+| Upload secrets | Your login Keychain, as "MacRec upload credentials" |
+| The web UI | `http://127.0.0.1:7341`, or the next free port up to 7360. Open it from the menu with **Open MacRec**. |
 
 For people who work on MacRec itself: [Building from source](building.md).

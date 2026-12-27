@@ -10,7 +10,7 @@ This page is for people who work on MacRec. To use it, [install it with Homebrew
 - macOS 15 or later
 - Xcode, or the Xcode command line tools, with Swift 6
 - ffmpeg: `brew install ffmpeg`
-- [Bun](https://bun.sh), to build the web UI in `web/` <!-- check against 0.2 build -->
+- [Bun](https://bun.sh), to build the web UI in `web/`: `brew install oven-sh/bun/bun`
 
 ## Build and run
 
@@ -20,7 +20,7 @@ cd MacRec
 scripts/build.sh --run
 ```
 
-`scripts/build.sh` builds `build/MacRec.app`, signs it and, with `--run`, opens it. Without `--run` it only builds.
+`scripts/build.sh` builds the web UI with Bun, then the app, and puts both in `build/MacRec.app`. It signs the app and, with `--run`, opens it. Without `--run` it only builds. Without Bun it stops before building anything.
 
 | Variable | What it does |
 | --- | --- |
@@ -28,7 +28,7 @@ scripts/build.sh --run
 | `VERSION=1.2.3` | Set the version in the app's `Info.plist` |
 | `UNIVERSAL=1` | Build for Apple silicon and Intel in one app |
 
-The source is in `Sources/MacRec`: `Capture/` records, `Processing/` runs ffmpeg and the job pipeline, `Upload/` talks to S3 and Drive, `Store/` keeps settings and the library.
+The source is in `Sources/MacRec`: `Capture/` records, `Processing/` runs ffmpeg and the job pipeline, `Upload/` talks to S3 and Drive, `Store/` keeps settings, secrets and the library, `Server/` is the local web server and its API, and `UI/` has the menu, the HUD and the app's own windows. Run the Swift tests with `swift test`.
 
 ## Signing
 
@@ -72,11 +72,30 @@ Grants made to builds signed with another certificate don't carry over. The firs
 
 ## The web UI
 
-The library, settings and welcome pages are a web app in `web/` (Vite, React, TypeScript). `scripts/build.sh` builds it and copies it into `MacRec.app/Contents/Resources/web`. <!-- check against 0.2 build -->
+The library, recording, settings and Welcome pages are a web app in `web/` (Vite, React, TypeScript). `scripts/build.sh` builds it and copies `web/dist` into `MacRec.app/Contents/Resources/web`. The app serves it on `127.0.0.1`, port 7341 or the next free one up to 7360.
 
-- `bun dev` in `web/` runs it against a mock API, without the app.
-- To use a running app's API while you work on the web UI, start a debug build with `MACREC_DEV_ORIGIN=http://localhost:5173`. Release builds ignore it.
-- `MACREC_WEB_DIR=<path>` makes the app serve the web UI from that folder instead of its bundle.
+In `web/`:
+
+```bash
+bun install
+bun run dev
+```
+
+This starts Vite on `http://localhost:5173` and a mock API on port 7399, so you can work on the pages without the app. Before you commit, run `bun run typecheck && bun run lint && bun run test && bun run build`. `bun run screenshots` takes the screenshots in `docs/site/images` against the mock.
+
+To work against a running app instead of the mock:
+
+1. Start a debug build with the dev origin allowed: `MACREC_DEV_ORIGIN=http://localhost:5173 swift run MacRec --print-web-url`. Release builds ignore this variable.
+2. In `web/`, run `MACREC_API=http://127.0.0.1:7341 bun run dev`.
+3. Take the token (`t=`) from the link the app printed, and open `http://localhost:5173/auth?t=<token>` within 60 seconds.
+
+Other switches for development:
+
+| Switch | What it does |
+| --- | --- |
+| `MacRec --print-web-url` | Prints a sign-in link for the web UI once the server listens, for `curl` or a browser. The link works once, within 60 seconds. |
+| `MACREC_PROFILE=<name>` | Keeps settings, the library and Keychain secrets apart from the normal app's, so a test build can't touch your real data. The library goes to `~/Library/Application Support/MacRec-<name>`. Recordings still go to `~/Movies/MacRec` unless you choose another folder with that profile. |
+| `MACREC_WEB_DIR=<path>` | Serves the web UI from that folder instead of the app bundle |
 
 The API between the two is described in [`docs/api.md`](https://github.com/Phuzle/MacRec/blob/main/docs/api.md).
 

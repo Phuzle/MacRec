@@ -3,8 +3,6 @@ title: Google Drive
 description: Upload recordings to your Google Drive with your own OAuth client, and share them by link.
 ---
 
-<!-- check against 0.2 build -->
-
 MacRec uploads to your own Google Drive. It signs in with an OAuth client that you create in Google Cloud, so no one else's app is involved. MacRec asks only for access to the files it creates: it can't see anything else in your Drive.
 
 Uploads resume where they stopped if the connection drops.
@@ -25,19 +23,19 @@ You do this once, in the [Google Cloud console](https://console.cloud.google.com
 ## 2. Connect MacRec
 
 1. Open **Settings › Uploads**.
-2. Turn on **Google Drive**.
-3. Paste the client ID and the client secret.
-4. Click **Connect**. Google's sign-in opens in your browser. Choose your account and allow access.
-5. Back in Settings, Drive shows as connected. Click **Test** to check.
+2. Under **Google Drive**, turn on **Upload to Google Drive**.
+3. Paste the **OAuth client ID** and the **OAuth client secret**.
+4. Click **Sign in with Google**. Google's sign-in opens in a new tab. Choose your account and allow access.
+5. Back in Settings, **Account** shows **Signed in**. Under **Check the connection**, click **Test**. It says which account it connected as.
 
-MacRec keeps the client secret and the sign-in on this Mac. Settings shows only whether they are set.
+MacRec keeps the client secret and the sign-in in your login Keychain. Settings shows only whether they are set.
 
 ## Options
 
 | Option | Default | What it does |
 | --- | --- | --- |
 | Folder ID | empty | Upload into this folder. Open the folder in Drive: its ID is the last part of the address, after `folders/`. Empty means the top of My Drive. |
-| Anyone with the link can view | On | Share each upload so that anyone with the link can watch it. Turn it off to keep uploads private to your account. |
+| Anyone with the link can watch | On | Share each upload so that anyone with the link can watch it. Turn it off to keep uploads private to your account. |
 
 ## Links
 
@@ -45,6 +43,6 @@ After an upload, MacRec copies the Drive link, if **Copy link after upload** is 
 
 Recordings that are only in Drive still play in the library: MacRec streams them from Drive.
 
-## Disconnect
+## Sign out
 
-Click **Disconnect** in Settings › Uploads. To remove MacRec's access completely, also remove it in your Google account under **Security › Your connections to third-party apps & services**.
+Click **Sign out** next to **Account** in Settings › Uploads. To remove MacRec's access completely, also remove it in your Google account under **Security › Your connections to third-party apps & services**.

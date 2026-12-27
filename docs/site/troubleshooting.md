@@ -3,16 +3,14 @@ title: Troubleshooting
 description: Fix failed processing, lost permissions, silent audio, uploads and the web UI.
 ---
 
-<!-- check against 0.2 build -->
-
 ## Processing failed
 
-The recording shows **Failed** in the library. Open it: the page says what went wrong.
+The recording shows **Failed** in the library. Open it: the page says "The export failed" and what went wrong.
 
-1. Click **Show log**. It shows `process.log`, ffmpeg's full log of the last run. The same file is in the recording's folder (**Reveal in Finder**).
+1. Click **Show log**. It shows `process.log`, ffmpeg's full log of the last run. The same file is in the recording's folder (**Show in Finder**).
 2. Fix what the log or the error names, then click **Retry**.
 
-The raw recording is never changed by processing, so retrying is always safe. A failed run leaves no half-written `final.mp4` behind.
+The raw recording is never changed by the export, so retrying is always safe. A failed run leaves no half-written `final.mp4` behind.
 
 Common causes:
 
@@ -21,7 +19,7 @@ Common causes:
 | `ffmpeg not found` | Run `brew install ffmpeg`, then **Retry**. |
 | `Input contains (near) NaN/+-Inf` | RNNoise produced invalid audio. MacRec normally retries without it by itself; if not, click **Retry without RNNoise**, and consider turning RNNoise off. See [RNNoise](processing.md#rnnoise-experimental). |
 | `Interrupted` | MacRec quit while it was processing, uploading or downloading. Click **Retry**. |
-| `Could not extract audio for echo cancellation` | The raw recording's audio tracks can't be read. Turn off **Echo cancellation** in Settings › Audio and retry. |
+| `Could not extract audio for echo cancellation` | The raw recording's audio tracks can't be read. Turn off **Remove speaker echo** in Settings › Audio and retry. |
 | `No space left on device` | Free some disk space, then retry. |
 
 If the same recording fails again, keep its folder and [open an issue](https://github.com/Phuzle/MacRec/issues) with `process.log` attached.
@@ -59,27 +57,31 @@ Or open **System Settings › Privacy & Security**, find the message about MacRe
 
 ## The system-audio track is silent
 
-- Check that **System audio** is ticked in the menu.
+- Check that **System Audio** is ticked in the menu.
 - Check the **Screen & System Audio Recording** permission (above). System audio comes with it.
 - Play something while you record. A track is silent when nothing played.
 
 ## No mic, or the mic is too quiet
 
 - Check the **Microphone** item in the menu: is the right device chosen, and not **Off**?
-- Watch the mic level in the HUD while you speak. If it doesn't move, check the Microphone permission.
-- In Settings › Audio, the level meter shows what MacRec hears without recording.
+- Watch the mic level in the HUD while you speak. If it doesn't move, or shows a warning sign, check the Microphone permission and the device.
+- In Settings › Audio, **Level** shows what MacRec hears, without recording.
 
 ## The web UI doesn't open, or asks you to sign in
 
 - Choose **Open MacRec** in the menu. That signs your browser in. Typing the address by hand, or opening it after the browser or MacRec restarted, shows "Open MacRec from the menu bar to sign in".
-- MacRec uses port 7341. If another app uses it, MacRec takes the next free one, up to 7360. **Open MacRec** always opens the right one, and Settings › About shows it.
+- MacRec uses port 7341. If another app uses it, MacRec takes the next free one, up to 7360. **Open MacRec** always opens the right one, and Settings › About shows it under **Address**.
+- The sidebar says **Reconnecting…** when the page lost touch with MacRec, for example because MacRec quit. Open MacRec again from the menu bar.
+
+<!-- check against 0.2 build --> <!-- Open MacRec still opens the SwiftUI windows until AppRouter points to the web UI. -->
 
 ## Uploads fail
 
 - Click **Test** for the destination in Settings › Uploads. It shows the error from the storage service.
 - **S3**: check the bucket, region and endpoint, and that the key may list, upload, read and delete. See [S3](uploads/s3.md#what-you-need).
-- **Google Drive**: if uploads worked for a week and then stopped, the consent screen is still in Testing. Connect again, and see the note in [Google Drive](uploads/google-drive.md#1-make-an-oauth-client).
+- **Google Drive**: if uploads worked for a week and then stopped, the consent screen is still in Testing. Click **Sign out**, then **Sign in with Google** again, and see the note in [Google Drive](uploads/google-drive.md#1-make-an-oauth-client).
 - With two destinations, a failed upload doesn't redo the one that worked. Fix the problem and click **Upload** again.
+- If Settings says it couldn't save a secret to the Keychain, open Keychain Access, find **MacRec upload credentials**, and check that your login keychain is unlocked.
 
 ## A recording is missing from the library
 

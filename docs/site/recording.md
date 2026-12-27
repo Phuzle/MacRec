@@ -3,90 +3,120 @@ title: Recording
 description: Record a display, a window or a region, with the menu, the shortcuts, the HUD and the camera bubble.
 ---
 
-<!-- check against 0.2 build -->
-
 ## The menu
 
-Click the MacRec icon in the menu bar. The menu closes as soon as you choose an item, and you can use it from the keyboard with the arrow keys.
+Click the MacRec icon in the menu bar. It is a standard Mac menu: it closes as soon as you choose an item, and the arrow keys, Return and Esc work.
 
 ![The MacRec menu](images/menu.png)
 
+<!-- check against 0.2 build --> <!-- menu.png: native screenshot, not taken yet -->
+
+The first items change with what MacRec is doing:
+
+| When | Items |
+| --- | --- |
+| Ready | **Record Display**, **Record Window** (a list of open windows) and **Record Region…**. The item for your default mode shows **⌘⇧R**. |
+| Counting down | **Starting in 3…** and **Cancel** |
+| Recording | **Stop**, with the time, and **Pause** or **Resume** |
+| Saving | **Saving the recording…** |
+
+The rest of the menu:
+
 | Item | What it does |
 | --- | --- |
-| **Record Display** | Records the display chosen below. While recording, this item is **Stop**, with the time. |
-| **Record Window** | Lists the open windows. Choose one to record only that window. |
-| **Record Region…** | Lets you drag out a part of the screen to record. While recording, this item is **Pause**. |
-| **Display** | Which display to record. |
-| **Microphone** | Which microphone to use, or **Off**. |
-| **System audio** | Record the sound your Mac plays. |
-| **Camera bubble** | Show your camera in a round bubble. |
-| **Recent** | The last five recordings. Click one to copy its link, or to show it in Finder if it has no link. |
-| **Open MacRec** | Opens the [library](library.md) in your browser. |
-| **Settings…** | Opens [Settings](settings.md) in your browser. |
-| **Quit MacRec** | Quits MacRec. |
+| **Display** | Which display to record. It shows the display's name. |
+| **Microphone** | **System Default**, a specific microphone, or **Off** |
+| **System Audio** | Record the sound your Mac plays |
+| **Camera Bubble** | Show your camera in a round bubble |
+| **Recent** | The last five recordings, with length and status. Click one to copy its link. Without a link, it shows the file in Finder. |
+| **Open MacRec** | Opens the [library](library.md) in your browser |
+| **Settings…** | Opens [Settings](settings.md) in your browser |
+| **Quit MacRec** | Quits MacRec |
+
+You can't change the display, microphone, system audio or camera bubble while a recording runs.
+
+<!-- check against 0.2 build --> <!-- Open MacRec and Settings… still open the SwiftUI windows until AppRouter points to the web UI. -->
 
 The menu-bar icon shows what MacRec is doing:
 
-- an outlined circle: ready
-- a red dot and the time: recording
-- a progress ring: processing
+| Icon | Meaning |
+| --- | --- |
+| An outlined record button | Ready |
+| A red dot and a number | Counting down |
+| A red dot and the time | Recording |
+| An orange dot and the time | Paused |
+| A progress ring | Exporting, uploading or downloading. Hover over it to see how far along it is. |
 
-If a permission is missing, the menu says so in a grey line, with **Fix…** below it. **Fix…** opens the right page of System Settings.
+### Problems in the menu
+
+If something stops MacRec from recording, the menu says so in a grey line with a warning sign:
+
+- **Screen Recording access is off**, **Microphone access is off** or **Camera access is off**. Click **Fix…** below it to open that page of System Settings.
+- The error from the last recording, such as a full disk. **Dismiss** hides it.
 
 ## Shortcuts
 
 | Shortcut | What it does |
 | --- | --- |
 | **⌘⇧R** | Start recording, or stop. During the countdown, cancel. |
-| **⌘⇧P** | Pause, or resume. |
+| **⌘⇧P** | Pause, or resume |
 | **⌘O** | Open MacRec (while the menu is open) |
 | **⌘,** | Settings (while the menu is open) |
+| **⌘Q** | Quit MacRec (while the menu is open) |
 
-The two global shortcuts work in any app. Change them in [Settings › Shortcuts](settings.md#shortcuts).
+**⌘⇧R** and **⌘⇧P** work in any app. Change them in [Settings › Shortcuts](settings.md#shortcuts). **⌘⇧R** starts the mode chosen under **Record** in [Settings › Recording](settings.md#recording).
 
 ## What to record
 
 **Display.** The whole screen of one display. The camera bubble is part of the video.
 
-**Window.** One window, even when other windows cover it or you move it. The camera bubble is not part of a window recording.
+**Window.** Open **Record Window** and choose a window. MacRec records only that window, even when other windows cover it or you move it. The camera bubble is not part of a window recording.
 
-**Region.** Choose **Record Region…**, then drag over the part of the screen you want. Press **Esc** to cancel.
+**Region.** Choose **Record Region…**. The screen under the pointer dims. Drag over the part you want to record; the size shows as you drag. Press **Esc** to cancel. A region smaller than 40 × 40 points also cancels.
 
 ![Picking a region](images/region.png)
 
+<!-- check against 0.2 build --> <!-- region.png: native screenshot, not taken yet -->
+
 Each region recording asks for the region again. The camera bubble is part of a region recording when it is inside the region.
+
+You can also start a recording with **New recording** in the library. It records the mode chosen in Settings.
 
 ## Countdown
 
-After you start, a countdown of 3 seconds runs on screen, so you can get ready. Press **⌘⇧R** to cancel it. Set it from 0 to 10 seconds in [Settings › Recording](settings.md#recording).
+After you start, a 3-second countdown runs in the HUD, so you can get ready. Press **⌘⇧R**, or click the cross in the HUD, to cancel. Set it from none to 10 seconds in [Settings › Recording](settings.md#recording).
 
 ## The HUD
 
 While you record, a small bar floats on the screen with:
 
-- a red dot and the time
-- your mic level (dimmed when the mic is off)
-- pause and stop
+- a red dot (orange while paused) and the time
+- your mic level. It is dimmed when the mic is off, and shows a warning sign when the mic has been silent for 10 seconds or is clipping. Hover over it to see which.
+- pause or resume, and stop
 
 ![The HUD](images/hud.png)
 
-The HUD is never in the recording. Drag it where you want it; MacRec remembers the place. It keeps out of the menu bar's way.
+<!-- check against 0.2 build --> <!-- hud.png: native screenshot, not taken yet -->
+
+The HUD is never in the recording. It starts at the top of the screen, just below the menu bar. Drag it where you want it, and MacRec remembers the place. It stays clear of the menu bar and the Dock.
+
+While you record, the web UI also shows a bar at the top of every page, with the time and pause, resume and stop.
 
 ## Pause
 
-Press **⌘⇧P**, or click pause in the HUD or in the menu. The paused part is left out of the video, so there is no gap. Press it again to resume.
+Press **⌘⇧P**, or click pause in the HUD or **Pause** in the menu. The paused part is left out of the video, so there is no gap. Press it again to resume.
 
 ## Camera bubble
 
-Turn on **Camera bubble** in the menu or in Settings. Your camera appears in a round bubble. Drag it where you want it. The first time, macOS asks for the Camera permission.
+Turn on **Camera Bubble** in the menu or in Settings › Recording. Your camera appears in a round bubble in the bottom-left corner of the screen. Drag it where you want it. The first time, macOS asks for the Camera permission.
 
 The bubble is part of display and region recordings. A window recording only has that window.
 
 ## Audio tracks
 
-MacRec records the system audio and your microphone as separate tracks. That way the voice can be cleaned without changing the sound of a video you play, and echo from your speakers can be taken out. Processing mixes them into one track for the exported video. See [Processing](processing.md).
+MacRec records the system audio and your microphone as separate tracks. That way the voice can be cleaned without changing the sound of a video you play, and echo from your speakers can be taken out. The export mixes them into one track. See [Processing](processing.md).
 
-If you turn on **Live clean** in Settings › Audio, the raw recording also gets a third track: the mic, cleaned while you record.
+If you turn on **Also save a live-cleaned mic track** in Settings › Audio, the raw recording also gets a third track: the mic, cleaned while you record.
 
 ## The recording folder
 
@@ -95,9 +125,9 @@ Each recording is a folder in `~/Movies/MacRec`, named for the date and time, su
 | File | What it is |
 | --- | --- |
 | `raw.mov` | The original recording: video, then the system-audio, mic and (with live clean) cleaned-mic tracks |
-| `cursor.json` | Where the cursor was and where you clicked, for auto-zoom |
-| `final.mp4` | The exported video, after processing |
-| `process.log` | ffmpeg's log from the last processing run |
+| `cursor.json` | Where the pointer was and where you clicked, for auto-zoom |
+| `final.mp4` | The exported video |
+| `process.log` | ffmpeg's log from the last export |
 | `thumb.jpg` | The library thumbnail |
 
 `raw.mov` is written in pieces as you record. If MacRec quits or your Mac restarts in the middle of a recording, the part recorded so far is kept. The next time MacRec starts, it adds the recording to the library as "Recovered" followed by the folder name.

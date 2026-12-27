@@ -69,11 +69,13 @@ Or open **System Settings › Privacy & Security**, find the message about MacRe
 
 ## The web UI doesn't open, or asks you to sign in
 
-- Choose **Open MacRec** in the menu. That signs your browser in. Typing the address by hand, or opening it after the browser or MacRec restarted, shows "Open MacRec from the menu bar to sign in".
-- MacRec uses port 7341. If another app uses it, MacRec takes the next free one, up to 7360. **Open MacRec** always opens the right one, and Settings › About shows it under **Address**.
-- The sidebar says **Reconnecting…** when the page lost touch with MacRec, for example because MacRec quit. Open MacRec again from the menu bar.
+MacRec's pages are a web UI that the app serves on this Mac. **Open MacRec**, **Settings…** and the first-run Welcome open it in your default browser, with a sign-in link.
 
-<!-- check against 0.2 build --> <!-- Open MacRec still opens the SwiftUI windows until AppRouter points to the web UI. -->
+- **The page says "Open MacRec from the menu bar to sign in".** Choose **Open MacRec** again. The sign-in link works once, within 60 seconds, so an old link, a bookmark or an address typed by hand isn't enough. You also need to sign in again after you quit the browser or MacRec.
+- **Use a browser on the same Mac.** MacRec listens only on `127.0.0.1`, so the page doesn't open on another computer or a phone.
+- **An alert says "MacRec couldn't open its window".** The app's web server didn't start, and the alert gives the reason. Most often another copy of MacRec is running: quit it, then choose **Open MacRec** again. MacRec tries to start the server again each time.
+- **Port.** MacRec uses port 7341. If another app uses it, MacRec takes the next free one, up to 7360. If none is free, the alert says so. **Open MacRec** always opens the right port, and Settings › About shows it under **Address**.
+- **The sidebar says Reconnecting….** The page lost touch with MacRec, for example because MacRec quit. Open MacRec from Applications, then choose **Open MacRec** in its menu.
 
 ## Uploads fail
 

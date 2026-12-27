@@ -3,9 +3,7 @@ title: Library
 description: Find, play, rename, trim, export, upload and delete your recordings in the library.
 ---
 
-The library is the home page of MacRec's web UI. Open it with **Open MacRec** in the menu. It opens in your default browser, at `http://127.0.0.1:7341`.
-
-<!-- check against 0.2 build --> <!-- Open MacRec still opens the SwiftUI library window until AppRouter points to the web UI. -->
+The library is the home page of MacRec's web UI. Open it with **Open MacRec** in the menu. It opens in a new tab of your default browser, at `http://127.0.0.1:7341`. MacRec also opens it each time you stop a recording.
 
 | Light | Dark |
 | --- | --- |

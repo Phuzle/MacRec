@@ -15,7 +15,7 @@ The first items change with what MacRec is doing:
 
 | When | Items |
 | --- | --- |
-| Ready | **Record Display**, **Record Window** (a list of open windows) and **Record Region…**. The item for your default mode shows **⌘⇧R**. |
+| Ready | **Record Display**, **Record Window** (a list of open windows) and **Record Region…**. The item for your default mode shows your record shortcut (**⌘⇧R** unless you changed it). |
 | Counting down | **Starting in 3…** and **Cancel** |
 | Recording | **Stop**, with the time, and **Pause** or **Resume** |
 | Saving | **Saving the recording…** |
@@ -28,14 +28,14 @@ The rest of the menu:
 | **Microphone** | **System Default**, a specific microphone, or **Off** |
 | **System Audio** | Record the sound your Mac plays |
 | **Camera Bubble** | Show your camera in a round bubble |
-| **Recent** | The last five recordings, with length and status. Click one to copy its link. Without a link, it shows the file in Finder. |
-| **Open MacRec** | Opens the [library](library.md) in your browser |
-| **Settings…** | Opens [Settings](settings.md) in your browser |
+| **Recent** | The last five recordings, with length and status. Click one to copy its link. Without a link, it shows the file in Finder. If the file isn't on this Mac either, it opens the recording's page in the library. |
+| **Open MacRec** | Opens the [library](library.md) in your browser, signed in |
+| **Settings…** | Opens [Settings](settings.md) in your browser, signed in |
 | **Quit MacRec** | Quits MacRec |
 
 You can't change the display, microphone, system audio or camera bubble while a recording runs.
 
-<!-- check against 0.2 build --> <!-- Open MacRec and Settings… still open the SwiftUI windows until AppRouter points to the web UI. -->
+Each time you choose **Open MacRec** or **Settings…**, MacRec opens a new tab. If its web server can't start, you get an alert with the reason instead. See [Troubleshooting](troubleshooting.md#the-web-ui-doesnt-open-or-asks-you-to-sign-in).
 
 The menu-bar icon shows what MacRec is doing:
 
@@ -64,7 +64,7 @@ If something stops MacRec from recording, the menu says so in a grey line with a
 | **⌘,** | Settings (while the menu is open) |
 | **⌘Q** | Quit MacRec (while the menu is open) |
 
-**⌘⇧R** and **⌘⇧P** work in any app. Change them in [Settings › Shortcuts](settings.md#shortcuts). **⌘⇧R** starts the mode chosen under **Record** in [Settings › Recording](settings.md#recording).
+**⌘⇧R** and **⌘⇧P** work in any app. Change them in [Settings › Shortcuts](settings.md#shortcuts); the menu and the HUD's tooltips then show your keys. **⌘⇧R** starts the mode chosen under **Record** in [Settings › Recording](settings.md#recording).
 
 ## What to record
 

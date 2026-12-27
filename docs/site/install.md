@@ -11,9 +11,7 @@ MacRec needs macOS 15 (Sequoia) or later, on Apple silicon or Intel.
 brew install --cask phuzle/tap/macrec
 ```
 
-The cask also installs ffmpeg, which MacRec uses to process recordings. Then open MacRec from Applications. Its icon appears in the menu bar, and the first time it opens the Welcome page in your browser.
-
-<!-- check against 0.2 build --> <!-- First run still opens the SwiftUI Welcome window until AppRouter points to the web UI. -->
+The cask also installs ffmpeg, which MacRec uses to process recordings. Then open MacRec from Applications. Its icon appears in the menu bar, and the first time, it opens the Welcome page in your browser.
 
 > [!NOTE]
 > Releases are signed with MacRec's own certificate but are not notarized by Apple. The cask removes the quarantine flag, so macOS opens the app without a warning. See [Unsigned builds](troubleshooting.md#macos-says-the-app-cant-be-opened) if you install it another way.

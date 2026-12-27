@@ -7,9 +7,7 @@ This takes about five minutes. You need MacRec [installed](install.md).
 
 ## 1. Go through Welcome
 
-The first time MacRec opens, it shows the Welcome page in your browser.
-
-<!-- check against 0.2 build --> <!-- First run still opens the SwiftUI Welcome window until AppRouter points to the web UI. -->
+The first time MacRec opens, it shows the Welcome page in your browser, already signed in. If MacRec can't start its web server, it shows an alert with the reason instead. See [Troubleshooting](troubleshooting.md#the-web-ui-doesnt-open-or-asks-you-to-sign-in).
 
 | Light | Dark |
 | --- | --- |
@@ -40,13 +38,11 @@ You can also start a recording with **New recording** in the library.
 
 ## 3. Wait for the export
 
-When you stop, MacRec exports the recording: it cleans the audio, zooms in where you clicked and makes an MP4. The menu-bar icon shows a progress ring, and you get a notification when it is ready.
+When you stop, MacRec opens the library in a new browser tab and exports the recording: it cleans the audio, zooms in where you clicked and makes an MP4. The new recording's card and the menu-bar icon show the progress, and you get a notification when it is ready.
 
 ## 4. Find it in the library
 
-Choose **Open MacRec** in the menu. The library opens in your browser, with the new recording first. Click it to play it, rename it or trim it.
-
-<!-- check against 0.2 build --> <!-- Open MacRec still opens the SwiftUI library window until AppRouter points to the web UI. -->
+The library is already open from step 3. Later, choose **Open MacRec** in the menu to open it again. The newest recording is first. Click it to play it, rename it or trim it.
 
 The file is `~/Movies/MacRec/<date>_<time>/final.mp4`. **Show in Finder** opens that folder.
 

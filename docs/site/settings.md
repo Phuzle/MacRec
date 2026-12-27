@@ -3,9 +3,7 @@ title: Settings
 description: Every MacRec setting, what it does and its default.
 ---
 
-Open Settings from the menu with **Settings…** (**⌘,**). It opens in your browser, with the sections in the sidebar. Changes are saved as you make them. Settings you change in the menu, such as the microphone, show here at once.
-
-<!-- check against 0.2 build --> <!-- Settings… still opens the SwiftUI settings window until AppRouter points to the web UI. -->
+Open Settings from the menu with **Settings…** (**⌘,**). It opens in a new tab of your browser, with the sections in the sidebar. In a tab that is already open, click a section in the sidebar. Changes are saved as you make them. Settings you change in the menu, such as the microphone, show here at once.
 
 ## Recording
 

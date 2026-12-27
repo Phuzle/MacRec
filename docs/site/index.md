@@ -7,10 +7,10 @@ MacRec records your screen on a Mac. It lives in the menu bar. You start a recor
 
 Everything runs on your Mac. Recordings stay in a folder on your disk until you upload them to storage that you choose.
 
-> [!NOTE]
-> MacRec is in development. These pages describe version 0.2: a native menu in the menu bar, and the library, settings and Welcome pages in your browser. In current development builds, **Open MacRec**, **Settings…** and the first-run Welcome still open the app's own windows. A coming build points them to the web UI.
+The library, Settings and the Welcome page open in your browser. The app serves them on this Mac only, and signs your browser in when it opens them.
 
-<!-- check against 0.2 build --> <!-- AppRouter still opens the SwiftUI windows; the next integration PR repoints it to WebUI.open. -->
+> [!NOTE]
+> MacRec is in development. These pages describe version 0.2.
 
 ## Start here
 

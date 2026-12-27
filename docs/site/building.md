@@ -28,7 +28,7 @@ scripts/build.sh --run
 | `VERSION=1.2.3` | Set the version in the app's `Info.plist` |
 | `UNIVERSAL=1` | Build for Apple silicon and Intel in one app |
 
-The source is in `Sources/MacRec`: `Capture/` records, `Processing/` runs ffmpeg and the job pipeline, `Upload/` talks to S3 and Drive, `Store/` keeps settings, secrets and the library, `Server/` is the local web server and its API, and `UI/` has the menu, the HUD and the app's own windows. Run the Swift tests with `swift test`.
+The source is in `Sources/MacRec`: `Capture/` records, `Processing/` runs ffmpeg and the job pipeline, `Upload/` talks to S3 and Drive, `Store/` keeps settings, secrets and the library, `Server/` is the local web server and its API, and `UI/` has the menu bar menu, the recording HUD and `AppRouter`, which opens pages in the browser. Run the Swift tests with `swift test`.
 
 ## Signing
 
@@ -93,9 +93,9 @@ Other switches for development:
 
 | Switch | What it does |
 | --- | --- |
-| `MacRec --print-web-url` | Prints a sign-in link for the web UI once the server listens, for `curl` or a browser. The link works once, within 60 seconds. |
-| `MACREC_PROFILE=<name>` | Keeps settings, the library and Keychain secrets apart from the normal app's, so a test build can't touch your real data. The library goes to `~/Library/Application Support/MacRec-<name>`. Recordings still go to `~/Movies/MacRec` unless you choose another folder with that profile. |
-| `MACREC_WEB_DIR=<path>` | Serves the web UI from that folder instead of the app bundle |
+| `MacRec --print-web-url` | Prints a sign-in link for the web UI once the server listens, for `curl` or a browser. The link works once, within 60 seconds. With it, the pages the app would open (Open MacRec, Settings…, the first-run Welcome) are printed as sign-in links instead of opened, and a server that can't start is printed instead of shown in an alert. |
+| `MACREC_PROFILE=<name>` | Keeps settings, the library, Keychain secrets, the HUD's place and the menu-bar icon's place apart from the normal app's, so a test build can't touch your real data. The library goes to `~/Library/Application Support/MacRec-<name>`. Recordings still go to `~/Movies/MacRec` unless you choose another folder with that profile. |
+| `MACREC_WEB_DIR=<path>` | Serves the web UI from that folder instead of the app bundle. Point it at `web/dist` to try a fresh `bun run build` without rebuilding the app. |
 
 The API between the two is described in [`docs/api.md`](https://github.com/Phuzle/MacRec/blob/main/docs/api.md).
 

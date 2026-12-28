@@ -1319,7 +1319,80 @@ function StorageSection({ s, patch }: P) {
           label="Ask before deleting files after an upload"
           disabled={s.afterUpload === "keep"}
         />
+        <RawRetention s={s} patch={patch} />
       </Section>
+    </>
+  )
+}
+
+const rawDays = [
+  { value: "never", label: "Never" },
+  ...[1, 3, 7, 14, 30].map((d) => ({
+    value: String(d),
+    label: d === 1 ? "After 1 day" : `After ${d} days`,
+  })),
+]
+
+// RawRetention: "Delete raw captures" after N days, once there's an export.
+// Turning it on (or shortening it) can delete files at once, so it asks first.
+function RawRetention({ s, patch }: P) {
+  const [asking, setAsking] = React.useState<number | null>(null)
+  const current = s.deleteRawAfterDays
+  const set = (days: number | null) => void patch({ deleteRawAfterDays: days })
+  return (
+    <>
+      <Row
+        label="Delete raw captures"
+        description={
+          current
+            ? `Raw captures go ${current === 1 ? "a day" : `${current} days`} after recording, once there's an export. The export stays.`
+            : "Keep raw captures until you delete them. Turn this on to free space automatically."
+        }
+      >
+        <Choice
+          label="Delete raw captures"
+          className="w-40"
+          value={current ? String(current) : "never"}
+          options={rawDays}
+          onChange={(v) => {
+            const days = v === "never" ? null : Number(v)
+            if (days !== null && (current === null || days < current))
+              setAsking(days)
+            else set(days)
+          }}
+        />
+      </Row>
+      <AlertDialog
+        open={asking !== null}
+        onOpenChange={(open) => !open && setAsking(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Delete raw captures after{" "}
+              {asking === 1 ? "1 day" : `${asking} days`}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Recordings older than that, with an export on this Mac, lose their
+              raw capture now, and others as they get that old. The export
+              stays. Without the raw capture, a recording can't be trimmed,
+              exported again or transcribed again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep them</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                set(asking)
+                setAsking(null)
+              }}
+            >
+              Delete after {asking === 1 ? "1 day" : `${asking} days`}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   )
 }

@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task { await Library.shared.recoverOrphans() }
         DiskWatch.shared.startIdleChecks()
+        RawRetention.shared.start()
         // First run: the welcome guide, in the browser.
         if SettingsStore.shared.s.onboarded != true { AppRouter.openWelcome() }
     }

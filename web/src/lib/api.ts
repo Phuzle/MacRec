@@ -215,6 +215,8 @@ export interface Settings {
   transcribe: boolean
   transcribeLanguage: string | null
   transcribeTracks: TranscribeTracks
+  // Storage
+  deleteRawAfterDays: number | null
   // App
   launchAtLogin: boolean
   notifyWhenDone: boolean

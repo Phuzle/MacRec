@@ -319,6 +319,7 @@ export function defaultSettings(): Settings {
     transcribe: true,
     transcribeLanguage: null,
     transcribeTracks: "both",
+    deleteRawAfterDays: null,
     launchAtLogin: true,
     notifyWhenDone: true,
     recordingsFolder: "/Users/you/Movies/MacRec",

@@ -205,6 +205,30 @@ import Foundation
         for n in ["raw.mov", "final.mp4", "cursor.json", "transcript.json", "transcript.en.vtt", "thumb.jpg"] { #expect(!Cleanup.isTemp(n), "\(n)") }
     }
 
+    @Test func rawCapturesExpireOnlyWithAnExport() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("macrec-keep-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let now = Date(timeIntervalSince1970: 2_000_000_000), day: TimeInterval = 86_400
+        func make(_ folder: String, age days: Double, raw: Bool = true, final: Bool = true) throws -> Recording {
+            let d = base.appendingPathComponent(folder)
+            try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            if raw { try Data(count: 1000).write(to: d.appendingPathComponent("raw.mov")) }
+            if final { try Data(count: 1000).write(to: d.appendingPathComponent("final.mp4")) }
+            var r = Recording(title: folder, folder: folder, rawFile: "raw.mov", duration: 10)
+            r.base = base.path
+            if final { r.processedFile = "final.mp4" }
+            r.createdAt = now.addingTimeInterval(-days * day)
+            return r
+        }
+        let old = try make("old", age: 8), justDue = try make("due", age: 7), young = try make("young", age: 6.9)
+        let noExport = try make("noexport", age: 30, final: false), gone = try make("gone", age: 30, raw: false)
+        let busy = try make("busy", age: 30)
+        let items = [old, justDue, young, noExport, gone, busy]
+        let ids = Cleanup.expiredRaws(items, days: 7, now: now, busy: { $0 == busy.id })
+        #expect(Set(ids) == [old.id, justDue.id], "7 days or older, with an export, raw still here, not busy")
+        #expect(Cleanup.expiredRaws(items, days: 30, now: now, busy: { _ in false }) == [busy.id])
+    }
+
     @Test func offersAndDeletesOnlyWhatsSafe() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("macrec-clean-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: base) }

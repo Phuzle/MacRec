@@ -56,15 +56,62 @@ import Testing
         #expect(c.map(\.end) == [2, 4.5])
     }
 
-    @Test func overlapsEndWhereTheNextStarts() {
-        let t = Self.transcript([Self.seg(0, 3, "Me talking", .you), Self.seg(2, 4, "Them talking", .others)])
-        let c = Subtitles.cues(t, timeline: .identity(duration: 10))
-        #expect(c.count == 2)
-        #expect(c[0].end == 2)
-        #expect(c[0].text == "You: Me talking", "both spoke, so each cue says who")
-        #expect(c[1].text == "Others: Them talking")
+    @Test func talkingOverEachOtherKeepsBothLines() {
+        // You 10–20 s; Others say "yeah" at 10.2–11 s. Your line must not end at 10.2 s.
+        let t = Self.transcript([Self.seg(10, 20, "My long point", .you), Self.seg(10.2, 11, "yeah", .others)])
+        let c = Subtitles.cues(t, timeline: .identity(duration: 30))
+        #expect(c.map(\.text) == ["You: My long point", "You: My long point\nOthers: yeah", "You: My long point"])
+        #expect(c.map(\.start) == [10, 10.2, 11])
+        #expect(c.last?.end == 20, "your line runs to its end")
+        for (a, b) in zip(c, c.dropFirst()) { #expect(a.end <= b.start + 1e-9, "cues never overlap (mov_text can't hold that)") }
         let solo = Subtitles.cues(Self.transcript([Self.seg(0, 1, "Only me")]), timeline: .identity(duration: 2))
         #expect(solo[0].text == "Only me", "one speaker: no label")
+    }
+
+    @Test func oneSpeakersOverlapStillEndsAtTheirNextLine() {
+        let t = Self.transcript([Self.seg(0, 3, "First", .you), Self.seg(2, 4, "Second", .you)])
+        let c = Subtitles.cues(t, timeline: .identity(duration: 10))
+        #expect(c.map(\.text) == ["First", "Second"])
+        #expect(c[0].end == 2)
+    }
+
+    @Test func srtKeepsAngleBrackets() {
+        let srt = Subtitles.srt([Cue(start: 0, end: 1, text: "a & b <c> --> d")])
+        #expect(srt.contains("a & b ‹c› --› d"))
+        #expect(!srt.contains("<"))
+    }
+
+    @Test func silenceCutPiecesAreAsLongAsTheExportMakesThem() {
+        // At 60 fps a piece is whole frames: 0.033–1.017 s keeps the frames at 2/60 … 61/60, 60 frames = 1 s,
+        // longer than the 0.984 s cut, and concat waits for the video.
+        let out = Processor.exportedLengths([.init(start: 0.033, end: 1.017), .init(start: 2, end: 3)], fps: 60)
+        #expect(out[0].start == 0.033)
+        #expect(abs(out[0].length - 1.0) < 1e-9)
+        #expect(out[1] == .init(start: 2, end: 3), "already whole frames")
+        // When the frames come out shorter, the audio sets the length: never shorter than cut.
+        let short = Processor.exportedLengths([.init(start: 0.137, end: 0.5)], fps: 60)
+        #expect(abs(short[0].length - 0.363) < 1e-9)
+    }
+
+    @Test func ifRangeOnlyHoldsForTheSameFile() {
+        #expect(FileResponder.ifRangeHolds(nil, etag: "\"1-2\"", lastModified: "x"))
+        #expect(FileResponder.ifRangeHolds("\"1-2\"", etag: "\"1-2\"", lastModified: "x"))
+        #expect(FileResponder.ifRangeHolds("x", etag: "\"1-2\"", lastModified: "x"))
+        #expect(!FileResponder.ifRangeHolds("\"1-1\"", etag: "\"1-2\"", lastModified: "x"), "the file changed: send it all")
+    }
+
+    @Test func oldExportsWithCutSilencesHaveNoKnownTimeline() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("macrec-tl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var r = Recording(title: "t", folder: dir.lastPathComponent, rawFile: "raw.mov", duration: 20)
+        r.base = dir.deletingLastPathComponent().path
+        r.trimStart = 2
+        #expect(TranscriptStore.exportTimeline(r)?.kept == [.init(start: 2, end: 20)], "no silence cut: the trim is the timeline")
+        try "--- trimming silences: keeping 3 segments ---".write(to: r.logURL, atomically: true, encoding: .utf8)
+        #expect(TranscriptStore.exportTimeline(r) == nil, "silences were cut, and the parts weren't stored")
+        r.exportSegments = [.init(start: 1, end: 4)]
+        #expect(TranscriptStore.exportTimeline(r)?.kept == [.init(start: 1, end: 4)], "stored parts win")
     }
 
     @Test func longSegmentsSplitAtWords() {
@@ -88,7 +135,7 @@ import Testing
         #expect(vtt.contains("00:00:00.000 --> 00:00:01.500\nTom &amp; Jerry &lt;3\n"))
         #expect(vtt.contains("01:01:01.250 --> 01:01:02.000\nline one\nline two\n\n"), "no blank line inside a cue")
         let srt = Subtitles.srt(cues)
-        #expect(srt.hasPrefix("1\n00:00:00,000 --> 00:00:01,500\nTom & Jerry <3\n\n2\n"))
+        #expect(srt.hasPrefix("1\n00:00:00,000 --> 00:00:01,500\nTom & Jerry ‹3\n\n2\n"))
         #expect(Subtitles.stamp(-1, sep: ".") == "00:00:00.000")
         #expect(Subtitles.vtt([]) == "WEBVTT\n\n")
     }

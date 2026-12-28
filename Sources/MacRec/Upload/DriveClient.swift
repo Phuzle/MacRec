@@ -83,7 +83,7 @@ final class DriveClient: Uploader, RemoteStorage, @unchecked Sendable {
         start.httpMethod = "POST"
         start.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
         start.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
-        start.setValue("video/mp4", forHTTPHeaderField: "X-Upload-Content-Type")
+        start.setValue(uploadContentType(file), forHTTPHeaderField: "X-Upload-Content-Type")
         start.setValue(String(size), forHTTPHeaderField: "X-Upload-Content-Length")
         start.httpBody = try JSONSerialization.data(withJSONObject: meta)
         let (sd, sr) = try await session.data(for: start)

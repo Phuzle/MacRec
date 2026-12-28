@@ -48,6 +48,7 @@ import {
   speakerLabel,
   toPlayer,
   toRaw,
+  withParam,
   type Edits,
 } from "@/lib/transcript"
 import { useFetch } from "@/lib/use-fetch"
@@ -75,12 +76,28 @@ export function TranscriptPanel({
   const info = r.transcript
   const done =
     info?.status === "done" || (!!r.media.captions && !isTranscribing(r))
+  // Loaded again when the transcript or the export changes: both addresses
+  // carry the files' modification times, so a re-export (new cut map), a
+  // new transcript or another tab's edit all show here.
   const { data: loaded, error } = useFetch<Transcript | null>(
     () => (done ? api.transcript(r.id) : Promise.resolve(null)),
-    [r.id, done, info?.segmentCount, info?.status]
+    [
+      r.id,
+      done,
+      info?.segmentCount,
+      info?.status,
+      r.media.captions,
+      r.media.final,
+    ]
   )
-  // The last save's answer wins over the load it came after.
+  // The last save's answer wins over the load it came after, until the next
+  // load.
   const [saved, setSaved] = React.useState<Transcript | null>(null)
+  const [savedOver, setSavedOver] = React.useState(loaded)
+  if (savedOver !== loaded) {
+    setSavedOver(loaded)
+    setSaved(null)
+  }
   const t = saved ?? loaded ?? null
   const { data: engine } = useFetch(() => api.transcription(), [])
 
@@ -329,8 +346,12 @@ function Loaded({
     setEdits((e) => ({ ...e, [id]: { ...e[id], ...patch } }))
 
   const captionsFile = r.media.captions
-    ? `${r.media.captions}?media=${source === "raw" ? "raw" : "final"}`
+    ? withParam(r.media.captions, "media", source === "raw" ? "raw" : "final")
     : null
+  // An export from an older MacRec with silences cut: its cut map is unknown,
+  // so times here are the raw capture's.
+  const unmapped =
+    source !== "raw" && !t.exportKept && (r.hasFinal || r.cloudOnly)
   const cutCount = kept ? t.segments.filter((s) => isCut(kept, s)).length : 0
 
   return (
@@ -402,6 +423,13 @@ function Loaded({
           </>
         }
       />
+      {unmapped && (
+        <p className="flex gap-2 text-sm text-warn-text">
+          <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
+          Export again to line the transcript and captions up with the export.
+          Until then, the times are the original capture's.
+        </p>
+      )}
       {r.transcript?.error && (
         <p className="flex gap-2 text-sm text-warn-text">
           <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />

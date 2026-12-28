@@ -133,6 +133,20 @@ struct Processor {
 
     private static func fmt(_ t: Double) -> String { String(format: "%.3f", t) }
 
+    /// The segments as long as they come out of the silence-cut export. The video is made constant-rate at `fps` and
+    /// each piece trimmed to whole frames, and concat starts the next piece after the longer of its video and audio,
+    /// so a piece can come out up to a frame longer than cut. Over many cuts that adds up, and captions would drift
+    /// late; this lengthens each piece's end to match.
+    static func exportedLengths(_ segments: [Segment], fps: Int) -> [Segment] {
+        guard fps > 0 else { return segments }
+        let f = Double(fps)
+        return segments.map { s in
+            let a = (s.start * 1000).rounded() / 1000, b = (s.end * 1000).rounded() / 1000   // as the graph has them (%.3f)
+            let frames = (ceil(b * f - 1e-9) - ceil(a * f - 1e-9)) / f
+            return Segment(start: a, end: a + max(frames, b - a))
+        }
+    }
+
     /// Names for the audio tracks of the export, so players and editors can tell them apart. Only when there are two.
     static func audioTrackMetadata(_ audioMaps: [String]) -> [String] {
         guard audioMaps == ["[aout]", "[asys]"] else { return [] }
@@ -347,7 +361,8 @@ struct Processor {
         injectNaN = rnnoise && ProcessInfo.processInfo.environment["MACREC_FORCE_RNNOISE_NAN"] != nil
         #endif
         let segments = s.trimSilence ? await detectSpeech(ff: ff, rec: rec, s: s, micOverride: micOverride, log: log) : nil
-        let kept = segments ?? [trimRange(duration: rec.duration, trimStart: rec.trimStart, trimEnd: rec.trimEnd)]
+        let kept = segments.map { exportedLengths($0, fps: s.fps) }
+            ?? [trimRange(duration: rec.duration, trimStart: rec.trimStart, trimEnd: rec.trimEnd)]
         do {
             return Output(file: try await runOnce(ff: ff, rec: rec, s: s, videoSource: videoSource, micOverride: micOverride,
                                                   segments: segments, skipRnnoise: !rnnoise, injectNaN: injectNaN, log: log, onProgress: onProgress),

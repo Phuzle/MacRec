@@ -14,14 +14,17 @@ final class Pipeline: ObservableObject {
     /// Called right after a recording finishes.
     func afterRecording(_ id: UUID) {
         let s = store.s
-        let transcribe = s.transcribe && Transcriber.availability == .available
+        // A recording with no audio to transcribe is skipped quietly, not marked as failed.
+        let hasAudio = lib.get(id).map { !Transcriber.tracks(hasSystem: $0.hasSystem, hasMic: $0.hasMic, which: s.transcribeTracks).isEmpty } ?? false
+        let transcribe = s.transcribe && Transcriber.availability == .available && hasAudio
         guard s.autoProcess || (s.autoUpload && s.hasUploadTarget) || transcribe else { return }
         if transcribe { lib.update(id) { $0.transcript = TranscriptInfo(status: .queued, engine: "apple") } }
         run(id) { [self] in
             if s.autoProcess { await doProcess(id) }
             // Before the upload, so the uploaded export carries the subtitles and the captions go up with it.
-            if transcribe { await doTranscribe(id) }
-            if s.autoUpload, s.hasUploadTarget, lib.get(id)?.status != .failed { await doUpload(id) }
+            if transcribe, !Task.isCancelled { await doTranscribe(id) }
+            // Cancel stops the whole chain: no upload after a cancelled export or transcript.
+            if s.autoUpload, s.hasUploadTarget, !Task.isCancelled, lib.get(id)?.status != .failed { await doUpload(id) }
         }
     }
 
@@ -130,7 +133,19 @@ final class Pipeline: ObservableObject {
     private func doTranscribe(_ id: UUID, language: String? = nil, tracks: TranscribeTracks? = nil) async {
         guard let rec = lib.get(id) else { return }
         let s = store.s
-        func fail(_ m: String) { lib.update(id) { $0.transcript = TranscriptInfo(status: .failed, error: m, engine: "apple") } }
+        // A transcript made before stays in use when a new one fails: its captions are still right, so it keeps
+        // "done" and the error says what went wrong this time.
+        func fail(_ m: String) {
+            let r = lib.get(id) ?? rec
+            if let old = TranscriptStore.load(r) {
+                lib.update(id) {
+                    $0.transcript = TranscriptInfo(status: .done, progress: 1, error: "Transcribing again didn't work: \(m)",
+                                                   languages: old.languages, segmentCount: old.segments.count, engine: old.engine)
+                }
+            } else {
+                lib.update(id) { $0.transcript = TranscriptInfo(status: .failed, error: m, engine: "apple") }
+            }
+        }
         if let why = Transcriber.availability.reason { return fail(why) }
         guard rec.hasRawFile else { return fail("The raw capture isn't on this Mac, so it can't be transcribed.") }
         let chosen = Transcriber.tracks(hasSystem: rec.hasSystem, hasMic: rec.hasMic, which: tracks ?? s.transcribeTracks)
@@ -186,6 +201,7 @@ final class Pipeline: ObservableObject {
                 }
                 links[tag] = link
                 if t == .s3 { keys[tag] = name } else if let id = (up as? DriveClient)?.lastFileID { keys[tag] = id }
+                let old = sidecars.filter { $0.tag == tag }
                 sidecars.removeAll { $0.tag == tag }
                 for file in Self.captionFiles(rec) {
                     let side = (name as NSString).deletingPathExtension + "." + file.lastPathComponent.replacingOccurrences(of: "transcript.", with: "")
@@ -194,6 +210,9 @@ final class Pipeline: ObservableObject {
                         sidecars.append(Sidecar(tag: tag, file: file.lastPathComponent, link: l, key: key))
                     }
                 }
+                // Drive makes a new file each time (S3 overwrites the same key): remove the ones this upload replaced.
+                let kept = Set(sidecars.compactMap(\.key))
+                for o in old { if let k = o.key, !kept.contains(k) { try? await (up as? RemoteStorage)?.delete(id: k) } }
             } catch {
                 failures.append("\(t == .s3 ? "S3" : "Drive"): \(error.localizedDescription)")
             }

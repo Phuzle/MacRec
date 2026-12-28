@@ -49,6 +49,12 @@ export function activeIndex(segments: Segment[], t: number) {
   return found
 }
 
+// withParam adds a query parameter to an address that may already have some
+// (the app versions the captions address: "…/transcript.vtt?v=…").
+export function withParam(url: string, key: string, value: string) {
+  return `${url}${url.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(value)}`
+}
+
 export function fold(s: string) {
   return s
     .normalize("NFD")

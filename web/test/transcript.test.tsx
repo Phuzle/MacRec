@@ -13,6 +13,7 @@ import {
   plainText,
   toPlayer,
   toRaw,
+  withParam,
 } from "@/lib/transcript"
 import { rec } from "./fixtures"
 
@@ -86,6 +87,15 @@ describe("transcript times", () => {
       "You: Open the library.\nOthers: Can you show the trim?"
     )
     expect(plainText([t.segments[0]])).toBe("Open the library.")
+  })
+})
+
+describe("addresses", () => {
+  it("adds a parameter to an address with or without a query", () => {
+    expect(withParam("/a.vtt?v=1-2", "media", "final")).toBe(
+      "/a.vtt?v=1-2&media=final"
+    )
+    expect(withParam("/a.vtt", "media", "raw")).toBe("/a.vtt?media=raw")
   })
 })
 
@@ -240,5 +250,22 @@ describe("TranscriptPanel", () => {
       "/api/library/r1/transcript",
       expect.objectContaining({ method: "POST" })
     )
+  })
+
+  it("says when an old export's cut map is unknown", async () => {
+    serve(transcript({ exportKept: null }))
+    render(
+      <TranscriptPanel
+        recording={{ ...done, hasFinal: true }}
+        source="final"
+        time={0}
+        onSeek={() => {}}
+        onSaved={() => {}}
+        defaultLanguage={null}
+      />
+    )
+    expect(
+      await screen.findByText(/Export again to line the transcript/)
+    ).toBeInTheDocument()
   })
 })

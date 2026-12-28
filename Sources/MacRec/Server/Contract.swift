@@ -47,13 +47,25 @@ struct RecordingDTO: Encodable, Sendable, Equatable {
         links = r.links ?? [:]
         shareLink = r.shareLink
         transcript = r.transcript.map(TranscriptInfoDTO.init)
-        let hasCaptions = r.transcript?.status == .done || (r.transcript != nil && fm.fileExists(atPath: TranscriptStore.jsonURL(r).path))
-        media = Media(final: hasFinal ? "/media/\(key)/final" : nil,
+        let jsonStamp = Self.stamp(TranscriptStore.jsonURL(r))
+        let hasCaptions = r.transcript != nil && jsonStamp != nil
+        // Versioned by modification time: a re-export or the subtitles going into it replaces the file, and a player
+        // still reading the old one by byte ranges must load the new address instead.
+        let finalStamp = r.processedURL.flatMap(Self.stamp)
+        media = Media(final: hasFinal ? "/media/\(key)/final?v=\(finalStamp ?? 0)" : nil,
                       raw: hasRaw ? "/media/\(key)/raw" : nil,
                       stream: cloudOnly && r.isStreamable ? "/media/\(key)/stream" : nil,
                       thumb: (hasFinal || hasRaw || fm.fileExists(atPath: r.thumbURL.path)) ? "/media/\(key)/thumb.jpg" : nil,
                       log: fm.fileExists(atPath: r.logURL.path) ? "/media/\(key)/log" : nil,
-                      captions: hasCaptions ? "/api/library/\(key)/transcript.vtt" : nil)
+                      captions: hasCaptions ? "/api/library/\(key)/transcript.vtt?v=\(jsonStamp ?? 0)-\(finalStamp ?? 0)" : nil)
+    }
+}
+
+extension RecordingDTO {
+    /// A file's modification time in milliseconds, for versioned addresses.
+    static func stamp(_ url: URL) -> Int64? {
+        guard let d = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return nil }
+        return Int64((d.timeIntervalSince1970 * 1000).rounded())
     }
 }
 

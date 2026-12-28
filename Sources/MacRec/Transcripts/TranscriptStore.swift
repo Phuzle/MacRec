@@ -22,16 +22,24 @@ enum TranscriptStore {
     }()
     static let decoder: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
 
-    /// The export's timeline: the parts it kept, or (for an export made before they were stored) the trim.
-    static func exportTimeline(_ r: Recording) -> Timeline {
+    /// The export's timeline: the parts it kept. An export made before they were stored has only the trim to go by,
+    /// which is right unless silences were cut (its process.log says so); then it's unknown (nil) until it's exported
+    /// again, rather than captions at the wrong times.
+    static func exportTimeline(_ r: Recording) -> Timeline? {
         if let k = r.exportSegments, !k.isEmpty { return Timeline(kept: k) }
+        if let log = try? String(contentsOf: r.logURL, encoding: .utf8), log.contains("--- trimming silences:") { return nil }
         return Timeline(kept: [Processor.trimRange(duration: r.duration, trimStart: r.trimStart, trimEnd: r.trimEnd)])
     }
 
-    /// Cues for the file the player shows: the export (mapped) or the raw capture (as recorded).
-    static func cues(_ r: Recording, _ t: Transcript, media: String, language: String?) -> [Cue] {
-        let tl = media == "raw" ? Timeline.identity(duration: max(r.duration, t.segments.map(\.end).max() ?? 0)) : exportTimeline(r)
-        return Subtitles.cues(t, timeline: tl, language: language)
+    static let exportAgain = "Export again to line the captions up with the export: it was made by an older MacRec, with silences cut."
+
+    /// Cues for the file the player shows: the export (mapped) or the raw capture (as recorded). Nil when the export's
+    /// timeline is unknown.
+    static func cues(_ r: Recording, _ t: Transcript, media: String, language: String?) -> [Cue]? {
+        if media == "raw" {
+            return Subtitles.cues(t, timeline: .identity(duration: max(r.duration, t.segments.map(\.end).max() ?? 0)), language: language)
+        }
+        return exportTimeline(r).map { Subtitles.cues(t, timeline: $0, language: language) }
     }
 
     /// Rewrites the `.vtt` / `.srt` files for the export (or, with no export, for the raw capture). Old languages'
@@ -45,7 +53,7 @@ enum TranscriptStore {
         guard let t = load(r) else { return }
         let media = r.hasFinalFile ? "final" : "raw"
         for lang in t.languages {
-            let c = cues(r, t, media: media, language: t.languages.count > 1 ? lang : nil)
+            guard let c = cues(r, t, media: media, language: t.languages.count > 1 ? lang : nil) else { continue }
             try? Subtitles.vtt(c).write(to: vttURL(r, lang), atomically: true, encoding: .utf8)
             try? Subtitles.srt(c).write(to: srtURL(r, lang), atomically: true, encoding: .utf8)
         }
@@ -77,6 +85,7 @@ enum TranscriptStore {
     static func embed(_ r: Recording) async throws {
         guard let final = r.processedURL, r.hasFinalFile, final.pathExtension.lowercased() == "mp4",
               let t = load(r), !t.segments.isEmpty, let ff = FFmpeg.path else { return }
+        guard exportTimeline(r) != nil else { throw ProcessError.failed(exportAgain) }
         writeSubtitleFiles(r)
         let subs = t.languages.map { (srtURL(r, $0).path, $0) }.filter { FileManager.default.fileExists(atPath: $0.0) }
         guard !subs.isEmpty else { return }

@@ -110,26 +110,48 @@ struct Cue: Equatable, Sendable {
 }
 
 enum Subtitles {
-    /// The transcript's segments as cues on `timeline`: cut parts dropped, overlaps removed (a cue ends where the next
-    /// starts), long segments split so a cue stays readable. `speakers` prefixes "You:" / "Others:" when both spoke.
+    /// The transcript's segments as cues on `timeline`: cut parts dropped, long segments split so a cue stays
+    /// readable, and "You:" / "Others:" in front when both spoke. Within one speaker a cue ends where their next one
+    /// starts. When two people talk at once, the overlap becomes its own cue with both lines, so no one's words are
+    /// cut short and the cues never overlap (the export's mov_text track can't hold overlapping cues).
     static func cues(_ t: Transcript, timeline: Timeline, language: String? = nil, maxChars: Int = 84) -> [Cue] {
         let segs = t.segments
             .filter { language == nil || $0.language == nil || $0.language == language }
             .sorted { $0.start < $1.start }
         let bothSpoke = Set(segs.map(\.speaker)).count > 1
-        var out: [Cue] = []
-        for s in segs {
-            let text = s.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { continue }
-            for piece in split(s, text: text, maxChars: maxChars) {
-                guard let r = timeline.mapRange(piece.start, piece.end) else { continue }
-                let label = bothSpoke ? "\(s.speaker.label): " : ""
-                out.append(Cue(start: r.start, end: r.end, text: label + piece.text))
+        var perSpeaker: [Cue] = []
+        for who in Transcript.Speaker.allCases {
+            var mine: [Cue] = []
+            for s in segs where s.speaker == who {
+                let text = s.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { continue }
+                for piece in split(s, text: text, maxChars: maxChars) {
+                    guard let r = timeline.mapRange(piece.start, piece.end) else { continue }
+                    let label = bothSpoke ? "\(s.speaker.label): " : ""
+                    mine.append(Cue(start: r.start, end: r.end, text: label + piece.text))
+                }
             }
+            mine.sort { $0.start < $1.start }
+            for i in mine.indices.dropLast() where mine[i].end > mine[i + 1].start {
+                mine[i].end = max(mine[i].start + 0.01, mine[i + 1].start)
+            }
+            perSpeaker += mine
         }
-        out.sort { $0.start < $1.start }
-        for i in out.indices.dropLast() where out[i].end > out[i + 1].start {
-            out[i].end = max(out[i].start + 0.01, out[i + 1].start)
+        return flatten(perSpeaker)
+    }
+
+    /// Cues that may overlap as cues that don't: the time is cut at every start and end, and each piece shows every
+    /// cue running then, one per line, earliest first. Neighbouring pieces with the same text are joined again.
+    static func flatten(_ cues: [Cue]) -> [Cue] {
+        let sorted = cues.sorted { ($0.start, $0.end) < ($1.start, $1.end) }
+        let cuts = Array(Set(sorted.flatMap { [$0.start, $0.end] })).sorted()
+        var out: [Cue] = []
+        for (a, b) in zip(cuts, cuts.dropFirst()) where b - a > 0.0005 {
+            let on = sorted.filter { $0.start <= a + 1e-9 && $0.end >= b - 1e-9 }
+            guard !on.isEmpty else { continue }
+            let text = on.map(\.text).joined(separator: "\n")
+            if let last = out.last, last.text == text, abs(last.end - a) < 1e-6 { out[out.count - 1].end = b }
+            else { out.append(Cue(start: a, end: b, text: text)) }
         }
         return out
     }
@@ -181,7 +203,7 @@ enum Subtitles {
     static func srt(_ cues: [Cue]) -> String {
         var s = ""
         for (i, c) in cues.enumerated() {
-            s += "\(i + 1)\n\(stamp(c.start, sep: ",")) --> \(stamp(c.end, sep: ","))\n\(oneBlock(c.text))\n\n"
+            s += "\(i + 1)\n\(stamp(c.start, sep: ",")) --> \(stamp(c.end, sep: ","))\n\(escapeSRT(c.text))\n\n"
         }
         return s
     }
@@ -195,6 +217,12 @@ enum Subtitles {
     /// No blank lines inside a cue (a blank line ends it in both formats).
     private static func oneBlock(_ s: String) -> String {
         s.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// SRT has no escapes, and readers (ffmpeg's among them) take `<…>` as a tag and drop it: angle brackets become
+    /// the look-alike ‹ ›.
+    static func escapeSRT(_ s: String) -> String {
+        oneBlock(s).replacingOccurrences(of: "<", with: "‹").replacingOccurrences(of: ">", with: "›")
     }
 
     /// `&`, `<` and `>` are markup in VTT; `-->` would end the timing line's meaning.

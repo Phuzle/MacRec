@@ -67,6 +67,7 @@ import { profiles } from "@/lib/options"
 import { Link, navigate } from "@/lib/router"
 import { plainError } from "@/lib/library"
 import { isWhole, toSave } from "@/lib/trim"
+import { withParam } from "@/lib/transcript"
 import { useLive } from "@/lib/use-live"
 import {
   destinationName,
@@ -197,9 +198,26 @@ function RecordingView({
   const stopAt = React.useRef<number | null>(null)
   // Bumped after a transcript edit, so the player loads the captions again.
   const [captionsVersion, setCaptionsVersion] = React.useState(0)
+  // The app's address carries the files' versions; the counter covers a save
+  // that lands within the same millisecond.
   const captions = r.media.captions
-    ? `${r.media.captions}?media=${source === "raw" ? "raw" : "final"}&v=${captionsVersion}-${r.transcript?.segmentCount ?? 0}`
+    ? withParam(
+        withParam(
+          r.media.captions,
+          "media",
+          source === "raw" ? "raw" : "final"
+        ),
+        "n",
+        String(captionsVersion)
+      )
     : null
+  // Where playback was, so a new copy of the same video (the export replaced
+  // after the subtitles went in) picks up there instead of at 0.
+  const resume = React.useRef<{
+    source: string
+    time: number
+    playing: boolean
+  } | null>(null)
   const transcribing = isTranscribing(r)
   // A transcript runs as the recording's job, after any export.
   const jobRunning =
@@ -423,17 +441,34 @@ function RecordingView({
               onLoadedMetadata={(e) => {
                 const d = e.currentTarget.duration
                 if (Number.isFinite(d) && d > 0) setVideoDuration(d)
+                const was = resume.current
                 if (trimTouched) e.currentTarget.currentTime = trim.start
+                else if (was && was.source === source && was.time > 0) {
+                  e.currentTarget.currentTime = was.time
+                  if (was.playing) void e.currentTarget.play()
+                }
               }}
               onTimeUpdate={(e) => {
                 const t = e.currentTarget.currentTime
                 setTime(t)
+                resume.current = {
+                  source,
+                  time: t,
+                  playing: !e.currentTarget.paused,
+                }
                 if (stopAt.current !== null && t >= stopAt.current) {
                   e.currentTarget.pause()
                   stopAt.current = null
                 }
               }}
-              onPause={() => (stopAt.current = null)}
+              onPause={(e) => {
+                stopAt.current = null
+                resume.current = {
+                  source,
+                  time: e.currentTarget.currentTime,
+                  playing: false,
+                }
+              }}
             >
               {captions && (
                 <track

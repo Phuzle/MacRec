@@ -74,7 +74,13 @@ extension Backend {
         guard let t = TranscriptStore.load(r) else {
             throw APIError(.not_found, "This recording has no transcript.", fix: "Transcribe it first.")
         }
-        return TranscriptDTO(t, exportKept: r.hasFinalFile ? TranscriptStore.exportTimeline(r).kept : nil)
+        return TranscriptDTO(t, exportKept: exportKept(r))
+    }
+
+    /// The export's kept parts, whenever the player can show the export (on this Mac, or streamed from the cloud).
+    static func exportKept(_ r: Recording) -> [Processor.Segment]? {
+        guard r.hasFinalFile || r.isCloudOnly else { return nil }
+        return TranscriptStore.exportTimeline(r)?.kept
     }
 
     struct TranscribeBody: Decodable { var language: String?; var tracks: String? }
@@ -89,6 +95,10 @@ extension Backend {
         }
         if let l = b.language, !SettingsMapping.isLanguageTag(l) { throw SettingsMapping.bad("language", "must be a language tag such as \"en-US\"") }
         guard r.hasRawFile else { throw APIError(.bad_request, "The raw capture isn't on this Mac, so it can't be transcribed.", fix: nil) }
+        let which = tracks ?? store.s.transcribeTracks
+        guard !Transcriber.tracks(hasSystem: r.hasSystem, hasMic: r.hasMic, which: which).isEmpty else {
+            throw APIError(.bad_request, "This recording has no \(which == .system ? "system audio" : which == .voice ? "microphone audio" : "audio") to transcribe.", fix: nil)
+        }
         guard FFmpeg.path != nil else { throw APIError(.not_configured, "ffmpeg isn't installed.", fix: "Install it with: brew install ffmpeg") }
         guard pipeline.transcribe(r.id, language: b.language, tracks: tracks) else { throw APIError.busy() }
         return try get(id)
@@ -127,17 +137,20 @@ extension Backend {
         catch { throw APIError(.internal, "Couldn't save the transcript: \(error.localizedDescription)", fix: nil) }
         lib.update(r.id) { $0.transcript?.segmentCount = t.segments.count; $0.transcript?.error = nil }
         pipeline.transcriptChanged(r.id)
-        return TranscriptDTO(t, exportKept: r.hasFinalFile ? TranscriptStore.exportTimeline(r).kept : nil)
+        return TranscriptDTO(t, exportKept: exportKept(r))
     }
 
     /// The captions as WebVTT for the player: `media` "final" (the export, mapped through its cuts) or "raw".
     static func captions(_ id: String, media: String?, language: String?) throws -> String {
         let r = try recording(id)
         guard let t = TranscriptStore.load(r) else { throw APIError(.not_found, "This recording has no transcript.", fix: nil) }
-        let m = media ?? (r.hasFinalFile ? "final" : "raw")
+        let m = media ?? (r.hasFinalFile || r.isCloudOnly ? "final" : "raw")
         guard m == "final" || m == "raw" else { throw SettingsMapping.bad("media", "must be \"final\" or \"raw\"") }
         let lang = t.languages.count > 1 ? (language ?? t.languages.first) : nil
-        return Subtitles.vtt(TranscriptStore.cues(r, t, media: m, language: lang))
+        guard let cues = TranscriptStore.cues(r, t, media: m, language: lang) else {
+            throw APIError(.not_configured, TranscriptStore.exportAgain, fix: nil)
+        }
+        return Subtitles.vtt(cues)
     }
 
     static func search(_ q: String) -> SearchDTO {

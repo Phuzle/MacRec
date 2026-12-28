@@ -49,6 +49,13 @@ enum Cleanup {
                      tempBytes: temp.reduce(0) { $0 + DiskSpace.folderBytesOrFile($1) }, tempCount: temp.count)
     }
 
+    /// Raw captures that "Delete raw captures after N days" removes: recorded at least `days` ago, with a finished
+    /// export on this Mac, and nothing running for them.
+    static func expiredRaws(_ items: [Recording], days: Int, now: Date, busy: (UUID) -> Bool) -> [UUID] {
+        let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
+        return items.filter { $0.createdAt <= cutoff && $0.hasFinalFile && $0.hasRawFile && !busy($0.id) }.map(\.id)
+    }
+
     /// Only a Drive copy of a recording that's still on this Mac, with the id to delete it by: never the last copy.
     static func canDeleteDriveCopy(_ r: Recording) -> Bool {
         r.links?["drive"] != nil && r.remoteKeys?["drive"] != nil && r.hasLocalFile && !r.isCloudOnly
@@ -91,8 +98,11 @@ enum Cleanup {
             lib.update(r.id) { $0.localDeleted = true }
         }
         for r in raws where fm.fileExists(atPath: r.rawURL.path) {
-            let n = size(r.rawURL)
-            if (try? fm.removeItem(at: r.rawURL)) != nil { freed += n }
+            // The cursor track only feeds auto-zoom, which needs the raw capture: it goes with it.
+            for u in [r.rawURL, r.dir.appendingPathComponent("cursor.json")] where fm.fileExists(atPath: u.path) {
+                let n = size(u)
+                if (try? fm.removeItem(at: u)) != nil { freed += n }
+            }
         }
         if temp {
             for r in lib.items where !busy(r.id) {

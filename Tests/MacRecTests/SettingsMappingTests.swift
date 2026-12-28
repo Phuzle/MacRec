@@ -86,6 +86,7 @@ import AppKit
         ("shortcutRecord", .string("r")), ("shortcutRecord", .string("shift+r")), ("shortcutRecord", .string("cmd+shift+")),
         ("shortcutPause", .string("cmd+shift+r")), ("recordingsFolder", .string("Movies")), ("showCursor", .string("yes")),
         ("micDeviceId", .number(3)), ("rnnoiseModelPath", .string("model.rnnn")),
+        ("deleteRawAfterDays", .number(0)), ("deleteRawAfterDays", .number(366)), ("deleteRawAfterDays", .number(1.5)),
     ])
     func badValuesNameTheKey(key: String, value: JSONValue) {
         var s = AppSettings(), x = Self.extras
@@ -117,6 +118,15 @@ import AppKit
         try SettingsMapping.apply(["micDeviceId": .null, "copyLinkFrom": .null, "secrets": .object(["s3Secret": .bool(false)])], to: &s, extras: &x)
         #expect(s.micDeviceId == nil)
         #expect(s.copyLinkFrom == nil)
+    }
+
+    @Test func rawRetentionIsOffUntilSet() throws {
+        var s = AppSettings(), x = Self.extras
+        #expect(try Self.json(s)["deleteRawAfterDays"] == JSONValue.null, "never, by default")
+        try SettingsMapping.apply(["deleteRawAfterDays": .number(7)], to: &s, extras: &x)
+        #expect(s.deleteRawAfterDays == 7)
+        try SettingsMapping.apply(["deleteRawAfterDays": .null], to: &s, extras: &x)
+        #expect(s.deleteRawAfterDays == nil)
     }
 
     @Test func shortcutsAreStoredCanonically() throws {

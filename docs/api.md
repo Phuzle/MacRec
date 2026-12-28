@@ -221,6 +221,8 @@ interface Settings {
   transcribe: boolean;           // transcribe new recordings after export; default true
   transcribeLanguage: string | null;   // BCP-47; null = Automatic (the Mac's language)
   transcribeTracks: "both" | "voice" | "system";
+  // Storage
+  deleteRawAfterDays: number | null;   // 1...365: delete a raw capture that many days after recording, once exported; null = never (default)
   // App
   launchAtLogin: boolean;
   notifyWhenDone: boolean;

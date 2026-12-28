@@ -119,7 +119,9 @@ enum Backend {
                 throw SettingsMapping.bad("recordingsFolder", "can't be used: \(error.localizedDescription)")
             }
         }
+        let retentionChanged = s.deleteRawAfterDays != store.s.deleteRawAfterDays
         store.s = s   // shortcut changes re-register the hotkeys (RecorderController.installHotKeys)
+        if retentionChanged { RawRetention.shared.apply() }   // what's already old enough goes now
         return settings()
     }
 

@@ -757,6 +757,7 @@ const settingKinds: Record<
   out.outputScale = ["native", "p2160", "p1440", "p1080"]
   out.exportProfile = ["share", "web", "archive"]
   out.afterUpload = ["keep", "deleteRaw", "deleteLocal"]
+  out.deleteRawAfterDays = ["null", "1", "3", "7", "14", "30"]
   return out
 })()
 

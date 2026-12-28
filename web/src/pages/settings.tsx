@@ -100,7 +100,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
       <nav
         ref={nav}
         aria-label="Settings sections"
-        className="flex max-w-full gap-0.5 self-center overflow-x-auto rounded-xl p-0.5 well"
+        className="flex max-w-full gap-0.5 self-center overflow-x-auto rounded-full p-0.5 well"
       >
         {settingsSections.map((s) => (
           <Link
@@ -108,7 +108,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
             href={`/settings/${s}`}
             aria-current={s === section ? "page" : undefined}
             className={cn(
-              "shrink-0 rounded-[10px] px-3 py-1 text-sm whitespace-nowrap",
+              "shrink-0 rounded-full px-3 py-1 text-sm whitespace-nowrap",
               s === section
                 ? "bg-card font-medium shadow-sm dark:bg-white/10 dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.1),0_1px_3px_rgb(0_0_0/0.6)]"
                 : "text-muted-foreground hover:text-foreground"

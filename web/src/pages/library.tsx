@@ -110,7 +110,7 @@ export function LibraryPage() {
         </h2>
         <ToggleGroup
           type="single"
-          className="rounded-xl p-0.5 well"
+          className="rounded-full p-0.5 well"
           value={filter}
           onValueChange={(v) =>
             v && setSearchParams({ filter: v === "all" ? undefined : v })
@@ -121,7 +121,7 @@ export function LibraryPage() {
             <ToggleGroupItem
               key={f}
               value={f}
-              className="h-7 gap-1.5 rounded-[10px]! border-0 px-3"
+              className="h-7 gap-1.5 rounded-full! border-0 px-3"
             >
               {filterLabel[f]}
               {n && (
@@ -164,7 +164,7 @@ export function LibraryPage() {
         </div>
         <ToggleGroup
           type="single"
-          className="rounded-xl p-0.5 well"
+          className="rounded-full p-0.5 well"
           value={view}
           onValueChange={(v) => v && setView(v as View)}
           aria-label="View"
@@ -173,7 +173,7 @@ export function LibraryPage() {
             value="cards"
             aria-label="Cards"
             title="Cards"
-            className="size-7 rounded-[10px]! border-0 p-0"
+            className="size-7 rounded-full! border-0 p-0"
           >
             <LayoutGridIcon className="size-3.5" />
           </ToggleGroupItem>
@@ -181,7 +181,7 @@ export function LibraryPage() {
             value="list"
             aria-label="List"
             title="List"
-            className="size-7 rounded-[10px]! border-0 p-0"
+            className="size-7 rounded-full! border-0 p-0"
           >
             <ListIcon className="size-3.5" />
           </ToggleGroupItem>

@@ -83,7 +83,7 @@ import Testing
         #expect(g.graph.hasPrefix("[0:a:1]aresample=48000,highpass=f=80"), "the mic is the second audio stream")
         #expect(g.graph.contains("[0:a:0]aresample=48000,highpass=f=50,alimiter=limit=0.9[sys]"))
         #expect(g.graph.contains("sidechaincompress"))
-        #expect(g.graph.hasSuffix("amix=inputs=2:normalize=0:duration=longest,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[aout]"))
+        #expect(g.graph.hasSuffix("amix=inputs=2:normalize=0:duration=longest,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo[aout]"))
         #expect(!g.graph.contains("silenceremove"))
         #expect(!g.graph.contains("[0:v"), "without silence trim the video isn't in the graph")
     }
@@ -91,7 +91,7 @@ import Testing
     @Test func oneSourceAndEchoCancelledMic() throws {
         let g = try #require(Processor.filterGraph(hasSystem: false, hasMic: true, s: Self.settings { $0.normalizeLoudness = false }))
         #expect(g.graph.hasPrefix("[0:a:0]"))
-        #expect(g.graph.hasSuffix("[mic]anull,aformat=channel_layouts=stereo[aout]"))
+        #expect(g.graph.hasSuffix("[mic]anull,aformat=sample_rates=48000:channel_layouts=stereo[aout]"))
         #expect(g.maps == ["[aout]"])
         let e = try #require(Processor.filterGraph(hasSystem: true, hasMic: true, s: Self.settings(), micInput: "[1:a]"))
         #expect(e.graph.hasPrefix("[1:a]aresample"))
@@ -122,7 +122,7 @@ import Testing
         #expect(parts.contains("[0:v:0]trim=start=2.000:end=9.000,setpts=PTS-STARTPTS[v0c]"), "one segment needs no split")
         #expect(parts.contains("[v0c][m0c]concat=n=1:v=1:a=1[vcat][mcat]"))
         #expect(parts.contains("[vcat]null[vout]"))
-        #expect(parts.last == "[mcat]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[aout]")
+        #expect(parts.last == "[mcat]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo[aout]")
     }
 
     @Test func separateTracksWhenNotMixing() throws {
@@ -130,8 +130,8 @@ import Testing
         let g = try #require(Processor.filterGraph(hasSystem: true, hasMic: true, s: s))
         #expect(g.maps == ["[aout]", "[asys]"], "voice first, then the system audio")
         let parts = g.graph.components(separatedBy: ";")
-        #expect(parts.contains("[mic]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[aout]"))
-        #expect(parts.contains("[sys]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[asys]"))
+        #expect(parts.contains("[mic]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo[aout]"))
+        #expect(parts.contains("[sys]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo[asys]"))
         #expect(!g.graph.contains("sidechaincompress") && !g.graph.contains("amix"), "no ducking or mixing")
         #expect(Processor.audioTrackMetadata(g.maps) == ["-metadata:s:a:0", "title=Voice", "-metadata:s:a:0", "handler_name=Voice",
                                                          "-metadata:s:a:1", "title=System audio", "-metadata:s:a:1", "handler_name=System audio"])
@@ -141,7 +141,7 @@ import Testing
         let quiet = try #require(Processor.filterGraph(hasSystem: true, hasMic: true, s: Self.settings {
             $0.mixToSingleTrack = false; $0.normalizeLoudness = false
         }))
-        #expect(quiet.graph.hasSuffix("[sys]anull,aformat=channel_layouts=stereo[asys]"))
+        #expect(quiet.graph.hasSuffix("[sys]anull,aformat=sample_rates=48000:channel_layouts=stereo[asys]"))
 
         // With one source there is one track, whatever the setting.
         let one = try #require(Processor.filterGraph(hasSystem: false, hasMic: true, s: s))
@@ -155,8 +155,8 @@ import Testing
         #expect(g.maps == ["[vout]", "[aout]", "[asys]"])
         let parts = g.graph.components(separatedBy: ";")
         #expect(parts.contains("[v0c][m0c][s0c][v1c][m1c][s1c]concat=n=2:v=1:a=2[vcat][mcat][scat]"))
-        #expect(parts.contains("[mcat]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[aout]"))
-        #expect(parts.contains("[scat]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[asys]"))
+        #expect(parts.contains("[mcat]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo[aout]"))
+        #expect(parts.contains("[scat]anull,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo[asys]"))
     }
 
     @Test func exportArgsNameTheSeparateTracks() {

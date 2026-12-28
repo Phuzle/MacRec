@@ -67,6 +67,7 @@ import { profiles } from "@/lib/options"
 import { Link, navigate } from "@/lib/router"
 import { plainError } from "@/lib/library"
 import { isWhole, toSave } from "@/lib/trim"
+import { playbackSpot, type Spot } from "@/lib/player"
 import { withParam } from "@/lib/transcript"
 import { useLive } from "@/lib/use-live"
 import {
@@ -213,11 +214,7 @@ function RecordingView({
     : null
   // Where playback was, so a new copy of the same video (the export replaced
   // after the subtitles went in) picks up there instead of at 0.
-  const resume = React.useRef<{
-    source: string
-    time: number
-    playing: boolean
-  } | null>(null)
+  const resume = React.useRef<Spot | null>(null)
   const transcribing = isTranscribing(r)
   // A transcript runs as the recording's job, after any export.
   const jobRunning =
@@ -451,11 +448,8 @@ function RecordingView({
               onTimeUpdate={(e) => {
                 const t = e.currentTarget.currentTime
                 setTime(t)
-                resume.current = {
-                  source,
-                  time: t,
-                  playing: !e.currentTarget.paused,
-                }
+                resume.current =
+                  playbackSpot(e.currentTarget, source) ?? resume.current
                 if (stopAt.current !== null && t >= stopAt.current) {
                   e.currentTarget.pause()
                   stopAt.current = null
@@ -463,11 +457,8 @@ function RecordingView({
               }}
               onPause={(e) => {
                 stopAt.current = null
-                resume.current = {
-                  source,
-                  time: e.currentTarget.currentTime,
-                  playing: false,
-                }
+                resume.current =
+                  playbackSpot(e.currentTarget, source) ?? resume.current
               }}
             >
               {captions && (

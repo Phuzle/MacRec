@@ -56,12 +56,19 @@ enum FileResponder {
             throw APIError(.not_found, "That file isn't on this Mac.", fix: nil)
         }
         var headers: HTTPFields = [.contentType: contentType ?? Self.contentType(url), .acceptRanges: "bytes", .cacheControl: cacheControl]
+        var etag: String?
         if let m = attrs[.modificationDate] as? Date {
             headers[.lastModified] = httpDate(m)
-            headers[.eTag] = "\"\(size)-\(Int(m.timeIntervalSince1970))\""
+            // Milliseconds: a file replaced within the same second (subtitles added to an export) gets a new tag.
+            etag = "\"\(size)-\(Int64((m.timeIntervalSince1970 * 1000).rounded()))\""
+            headers[.eTag] = etag
         }
         let io = FileIO()
-        switch ByteRange.parse(request.headers[.range], size: size) {
+        // If-Range: a range of the copy the client already has. When the file changed since, send all of the new
+        // one (200), never bytes of it at the old copy's offsets.
+        let range = Self.ifRangeHolds(request.headers[.ifRange], etag: etag, lastModified: headers[.lastModified])
+            ? request.headers[.range] : nil
+        switch ByteRange.parse(range, size: size) {
         case .unsatisfiable:
             headers[.contentRange] = "bytes */\(size)"
             return Response(status: .rangeNotSatisfiable, headers: headers)
@@ -75,6 +82,12 @@ enum FileResponder {
             let body = size == 0 ? ResponseBody() : try await io.loadFile(path: url.path, context: context)
             return Response(status: .ok, headers: headers, body: body)
         }
+    }
+
+    /// Whether a Range request still applies: no If-Range, or one naming the current ETag or Last-Modified date.
+    static func ifRangeHolds(_ ifRange: String?, etag: String?, lastModified: String?) -> Bool {
+        guard let v = ifRange?.trimmingCharacters(in: .whitespaces), !v.isEmpty else { return true }
+        return v == etag || v == lastModified
     }
 
     static func httpDate(_ d: Date) -> String {

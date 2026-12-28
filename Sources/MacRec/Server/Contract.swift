@@ -10,6 +10,7 @@ struct RecordingDTO: Encodable, Sendable, Equatable {
         @Null var stream: String?
         @Null var thumb: String?
         @Null var log: String?
+        @Null var captions: String?
     }
     let id: String
     let createdAt: Date
@@ -29,6 +30,7 @@ struct RecordingDTO: Encodable, Sendable, Equatable {
     @Null var trim: Trim?
     let links: [String: String]
     @Null var shareLink: String?
+    @Null var transcript: TranscriptInfoDTO?
     let media: Media
 
     /// Reads the recording's folder to see which files exist.
@@ -44,11 +46,26 @@ struct RecordingDTO: Encodable, Sendable, Equatable {
         trim = (r.trimStart != nil || r.trimEnd != nil) ? Trim(start: r.trimStart ?? 0, end: r.trimEnd ?? r.duration) : nil
         links = r.links ?? [:]
         shareLink = r.shareLink
-        media = Media(final: hasFinal ? "/media/\(key)/final" : nil,
+        transcript = r.transcript.map(TranscriptInfoDTO.init)
+        let jsonStamp = Self.stamp(TranscriptStore.jsonURL(r))
+        let hasCaptions = r.transcript != nil && jsonStamp != nil
+        // Versioned by modification time: a re-export or the subtitles going into it replaces the file, and a player
+        // still reading the old one by byte ranges must load the new address instead.
+        let finalStamp = r.processedURL.flatMap(Self.stamp)
+        media = Media(final: hasFinal ? "/media/\(key)/final?v=\(finalStamp ?? 0)" : nil,
                       raw: hasRaw ? "/media/\(key)/raw" : nil,
                       stream: cloudOnly && r.isStreamable ? "/media/\(key)/stream" : nil,
                       thumb: (hasFinal || hasRaw || fm.fileExists(atPath: r.thumbURL.path)) ? "/media/\(key)/thumb.jpg" : nil,
-                      log: fm.fileExists(atPath: r.logURL.path) ? "/media/\(key)/log" : nil)
+                      log: fm.fileExists(atPath: r.logURL.path) ? "/media/\(key)/log" : nil,
+                      captions: hasCaptions ? "/api/library/\(key)/transcript.vtt?v=\(jsonStamp ?? 0)-\(finalStamp ?? 0)" : nil)
+    }
+}
+
+extension RecordingDTO {
+    /// A file's modification time in milliseconds, for versioned addresses.
+    static func stamp(_ url: URL) -> Int64? {
+        guard let d = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return nil }
+        return Int64((d.timeIntervalSince1970 * 1000).rounded())
     }
 }
 

@@ -107,6 +107,10 @@ struct SettingsDTO: Encodable, Sendable, Equatable {
     // Shortcuts
     let shortcutRecord: String
     let shortcutPause: String
+    // Transcripts
+    let transcribe: Bool
+    @Null var transcribeLanguage: String?
+    let transcribeTracks: String
     // App
     let launchAtLogin: Bool
     let notifyWhenDone: Bool
@@ -133,6 +137,7 @@ enum SettingsMapping {
             s3PathStyle: s.s3PathStyle, s3PublicBase: s.s3PublicBase, s3PresignHours: s.s3PresignHours,
             driveClientId: s.driveClientID, driveFolderId: s.driveFolderID, driveShareAnyone: s.driveShareAnyone,
             shortcutRecord: s.recordShortcut.string, shortcutPause: s.pauseShortcut.string,
+            transcribe: s.transcribe, transcribeLanguage: s.transcribeLanguage, transcribeTracks: s.transcribeTracks.rawValue,
             launchAtLogin: extras.launchAtLogin, notifyWhenDone: s.notifyWhenDone, recordingsFolder: extras.recordingsFolder,
             onboarded: s.onboarded == true, secrets: secrets)
     }
@@ -145,7 +150,7 @@ enum SettingsMapping {
         "autoProcess", "exportProfile", "uploadDrive", "uploadS3", "autoUpload", "afterUpload", "confirmDelete",
         "copyLinkOnUpload", "copyLinkFrom", "s3Endpoint", "s3Region", "s3Bucket", "s3Prefix", "s3AccessKey", "s3PathStyle",
         "s3PublicBase", "s3PresignHours", "driveClientId", "driveFolderId", "driveShareAnyone", "shortcutRecord",
-        "shortcutPause", "launchAtLogin", "notifyWhenDone", "recordingsFolder", "onboarded", "secrets",
+        "shortcutPause", "transcribe", "transcribeLanguage", "transcribeTracks", "launchAtLogin", "notifyWhenDone", "recordingsFolder", "onboarded", "secrets",
     ]
 
     /// Applies a PATCH body. All or nothing: the first bad key throws and nothing changes.
@@ -212,6 +217,16 @@ enum SettingsMapping {
             case "driveShareAnyone": s.driveShareAnyone = try bool(v, k)
             case "shortcutRecord": s.shortcutRecord = try shortcut(v, k)
             case "shortcutPause": s.shortcutPause = try shortcut(v, k)
+            case "transcribe": s.transcribe = try bool(v, k)
+            case "transcribeLanguage":
+                if v.isNull { s.transcribeLanguage = nil } else {
+                    let l = try string(v, k).trimmingCharacters(in: .whitespaces)
+                    guard l.isEmpty || isLanguageTag(l) else { throw bad(k, "must be a language tag such as \"en-US\", or null for Automatic") }
+                    s.transcribeLanguage = l.isEmpty ? nil : l
+                }
+            case "transcribeTracks":
+                guard let t = v.string.flatMap(TranscribeTracks.init(rawValue:)) else { throw bad(k, "must be \"both\", \"voice\" or \"system\"") }
+                s.transcribeTracks = t
             case "launchAtLogin": x.launchAtLogin = try bool(v, k)
             case "notifyWhenDone": s.notifyWhenDone = try bool(v, k)
             case "recordingsFolder":

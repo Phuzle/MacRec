@@ -7,6 +7,8 @@ import type {
   Recording,
   Settings,
   Sources,
+  Transcript,
+  TranscriptInfo,
 } from "../src/lib/api"
 
 export const day = 86_400_000
@@ -23,6 +25,7 @@ export function media(
     stream?: boolean
     log?: boolean
     thumb?: boolean
+    captions?: boolean
   }
 ): Recording["media"] {
   return {
@@ -31,8 +34,52 @@ export function media(
     stream: has.stream ? `/media/${id}/stream` : null,
     thumb: has.thumb === false ? null : `/media/${id}/thumb.jpg`,
     log: has.log ? `/media/${id}/log` : null,
+    captions: has.captions ? `/api/library/${id}/transcript.vtt` : null,
   }
 }
+
+// A made-up walkthrough, spread over the recording's length.
+const lines: [string, "you" | "others"][] = [
+  ["Okay, so this is the new export flow.", "you"],
+  ["First I'll open the library and pick a recording.", "you"],
+  ["Can you show where the trim handles are?", "others"],
+  ["Sure. You drag these two handles to cut the start and the end.", "you"],
+  ["Then click Save and export again, and it runs in the background.", "you"],
+  ["Does it keep the captions in sync after a trim?", "others"],
+  ["Yes, the captions follow the export, cuts and all.", "you"],
+  ["And that's it. The link is copied when the upload finishes.", "you"],
+]
+
+export function transcriptFor(duration: number, when: string): Transcript {
+  const step = duration / lines.length
+  return {
+    engine: "apple",
+    model: "SpeechTranscriber",
+    languages: ["en-US"],
+    createdAt: when,
+    edited: false,
+    exportKept: null,
+    segments: lines.map(([text, speaker], i) => ({
+      id: `s${i + 1}`,
+      start: +(i * step + 0.4).toFixed(2),
+      end: +(i * step + Math.min(step - 0.2, 4.5)).toFixed(2),
+      text,
+      speaker,
+      language: "en-US",
+      confidence: 0.9,
+      words: [],
+    })),
+  }
+}
+
+export const transcriptDone = (count = lines.length): TranscriptInfo => ({
+  status: "done",
+  progress: 1,
+  error: null,
+  languages: ["en-US"],
+  segmentCount: count,
+  engine: "apple",
+})
 
 const base = (id: string, createdAt: string): Recording => ({
   id,
@@ -53,6 +100,7 @@ const base = (id: string, createdAt: string): Recording => ({
   trim: null,
   links: {},
   shareLink: null,
+  transcript: null,
   media: media(id, { raw: true }),
 })
 
@@ -134,7 +182,8 @@ export function recordings(now = Date.now()): Recording[] {
       links: { s3: s3(ids.uploaded), drive: drive(ids.uploaded) },
       shareLink: s3(ids.uploaded),
       trim: { start: 4.5, end: 112 },
-      media: media(ids.uploaded, { final: true, raw: true }),
+      transcript: transcriptDone(),
+      media: media(ids.uploaded, { final: true, raw: true, captions: true }),
     }),
     r(ids.processed, 2 * day, {
       title: "Release notes 0.2 voiceover",
@@ -142,7 +191,8 @@ export function recordings(now = Date.now()): Recording[] {
       status: "processed",
       hasFinal: true,
       sizeBytes: 54_600_000,
-      media: media(ids.processed, { final: true, raw: true }),
+      transcript: transcriptDone(),
+      media: media(ids.processed, { final: true, raw: true, captions: true }),
     }),
     r(ids.recorded, 3 * day, {
       title: "Quick question about the API",
@@ -263,6 +313,9 @@ export function defaultSettings(): Settings {
     driveShareAnyone: true,
     shortcutRecord: "cmd+shift+r",
     shortcutPause: "cmd+shift+p",
+    transcribe: true,
+    transcribeLanguage: null,
+    transcribeTracks: "both",
     launchAtLogin: true,
     notifyWhenDone: true,
     recordingsFolder: "/Users/you/Movies/MacRec",

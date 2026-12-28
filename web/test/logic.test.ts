@@ -4,6 +4,7 @@ import { setupGaps } from "@/components/setup-banner"
 import type { Permissions, Settings } from "@/lib/api"
 import { bytes, duration, shortcutFrom, shortcutKeys, when } from "@/lib/format"
 import { asFilter, counts, matchesSearch, status, visible } from "@/lib/library"
+import { playbackSpot } from "@/lib/player"
 import { routeFor } from "@/lib/router"
 import { closest, frameTimes, isWhole, moveHandle, toSave } from "@/lib/trim"
 import { rec } from "./fixtures"
@@ -181,5 +182,21 @@ describe("setup banner", () => {
     expect(setupGaps(s({ recordMic: false }), off)).toEqual([
       "Screen Recording",
     ])
+  })
+})
+
+describe("playbackSpot", () => {
+  it("keeps where a loaded video is", () => {
+    expect(
+      playbackSpot({ readyState: 4, currentTime: 2.4, paused: false }, "final")
+    ).toEqual({ source: "final", time: 2.4, playing: true })
+    expect(
+      playbackSpot({ readyState: 1, currentTime: 5, paused: true }, "raw")
+    ).toEqual({ source: "raw", time: 5, playing: false })
+  })
+  it("ignores the reset to 0 while a new address loads", () => {
+    expect(
+      playbackSpot({ readyState: 0, currentTime: 0, paused: true }, "final")
+    ).toBeNull()
   })
 })

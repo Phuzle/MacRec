@@ -32,13 +32,65 @@ export interface Recording {
   trim: Trim | null
   links: Partial<Record<Destination, string>>
   shareLink: string | null
+  transcript: TranscriptInfo | null
   media: {
     final: string | null
     raw: string | null
     stream: string | null
     thumb: string | null
     log: string | null
+    captions: string | null
   }
+}
+
+export type TranscriptStatus =
+  "queued" | "downloading" | "transcribing" | "done" | "failed"
+
+export interface TranscriptInfo {
+  status: TranscriptStatus
+  progress: number
+  error: string | null
+  languages: string[]
+  segmentCount: number
+  engine: string | null
+}
+
+export type Speaker = "you" | "others"
+
+export interface Segment {
+  id: string
+  start: number
+  end: number
+  text: string
+  speaker: Speaker
+  language: string | null
+  confidence: number | null
+  words: { start: number; end: number; text: string }[]
+}
+
+export interface Transcript {
+  engine: string
+  model: string | null
+  languages: string[]
+  createdAt: string
+  edited: boolean
+  segments: Segment[]
+  exportKept: { start: number; end: number }[] | null
+}
+
+export interface Transcription {
+  available: boolean
+  reason: string | null
+  automatic: string | null
+  languages: { id: string; name: string; installed: boolean }[]
+}
+
+export type TranscribeTracks = "both" | "voice" | "system"
+
+export interface SearchHit {
+  id: string
+  at: number
+  snippet: string
 }
 
 export interface Trim {
@@ -123,6 +175,9 @@ export interface Settings {
   // Shortcuts
   shortcutRecord: string
   shortcutPause: string
+  transcribe: boolean
+  transcribeLanguage: string | null
+  transcribeTracks: TranscribeTracks
   // App
   launchAtLogin: boolean
   notifyWhenDone: boolean
@@ -365,6 +420,25 @@ export const api = {
     request<Recording>("POST", `/api/library/${enc(id)}/copy-link`),
   deleteCloud: (id: string) =>
     request<Recording>("POST", `/api/library/${enc(id)}/delete-cloud`),
+  transcription: () => request<Transcription>("GET", "/api/transcription"),
+  transcript: (id: string) =>
+    request<Transcript>("GET", `/api/library/${enc(id)}/transcript`),
+  transcribe: (
+    id: string,
+    body: { language?: string; tracks?: TranscribeTracks } = {}
+  ) => request<Recording>("POST", `/api/library/${enc(id)}/transcript`, body),
+  saveTranscript: (
+    id: string,
+    segments: Pick<Segment, "id" | "start" | "end" | "text" | "speaker">[]
+  ) =>
+    request<Transcript>("PUT", `/api/library/${enc(id)}/transcript`, {
+      segments,
+    }),
+  search: (q: string) =>
+    request<{ hits: SearchHit[] }>(
+      "GET",
+      `/api/search?q=${encodeURIComponent(q)}`
+    ),
   remove: (id: string, opts: { cloud?: boolean } = {}) =>
     request<void>(
       "DELETE",
@@ -378,12 +452,22 @@ export function playable(r: Recording): string | null {
   return r.media.final ?? r.media.raw ?? r.media.stream
 }
 
-export function isBusy(r: Pick<Recording, "status">) {
+export function isBusy(
+  r: Pick<Recording, "status"> & Partial<Pick<Recording, "transcript">>
+) {
   return (
     r.status === "processing" ||
     r.status === "uploading" ||
-    r.status === "downloading"
+    r.status === "downloading" ||
+    isTranscribing(r)
   )
+}
+
+// isTranscribing: a transcript is on its way (the app runs one job at a time
+// per recording, so exports and uploads wait for it).
+export function isTranscribing(r: Partial<Pick<Recording, "transcript">>) {
+  const s = r.transcript?.status
+  return s === "queued" || s === "downloading" || s === "transcribing"
 }
 
 // This tab's id: the app sends "navigate" only to an idle tab, by this id.

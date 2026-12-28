@@ -88,6 +88,7 @@ describe("RecordingCard", () => {
               stream: "/s",
               thumb: null,
               log: null,
+              captions: null,
             },
           })}
           actions={actions()}

@@ -75,13 +75,54 @@ interface Recording {
   trim: { start: number; end: number } | null;
   links: Partial<Record<Destination, string>>;
   shareLink: string | null;    // the link that gets copied
+  transcript: TranscriptInfo | null;   // null = never transcribed
   media: {
-    final: string | null;      // "/media/<id>/final" when hasFinal
+    final: string | null;      // "/media/<id>/final?v=<mtime ms>" when hasFinal; v changes when the file is replaced
     raw: string | null;        // "/media/<id>/raw" when hasRaw
     stream: string | null;     // "/media/<id>/stream" when cloudOnly and streamable
     thumb: string | null;      // "/media/<id>/thumb.jpg"; null when there's no local file and no cached thumbnail
     log: string | null;        // "/media/<id>/log" when process.log exists
+    captions: string | null;   // "/api/library/<id>/transcript.vtt?v=<versions>" when there's a transcript; add &media=
   };
+}
+
+type TranscriptStatus = "queued" | "downloading" | "transcribing" | "done" | "failed";
+interface TranscriptInfo {
+  status: TranscriptStatus;    // "downloading": macOS is fetching the language's speech model
+  progress: number;            // 0...1 while downloading or transcribing
+  error: string | null;        // why it failed. Also set with "done": the subtitles couldn't go into the export, or
+                               // transcribing again failed (the earlier transcript stays in use)
+  languages: string[];         // BCP-47, e.g. ["en-US"]
+  segmentCount: number;
+  engine: string | null;       // "apple"
+}
+
+// transcript.json, as sent. Times are seconds of the raw capture (not the export).
+interface Transcript {
+  engine: string;
+  model: string | null;
+  languages: string[];
+  createdAt: string;
+  edited: boolean;             // changed by hand since it was made
+  segments: {
+    id: string;
+    start: number;
+    end: number;
+    text: string;
+    speaker: "you" | "others"; // you = the microphone, others = system audio
+    language: string | null;
+    confidence: number | null; // 0...1
+    words: { start: number; end: number; text: string }[];   // [] when unknown (or after an edit)
+  }[];
+  exportKept: { start: number; end: number }[] | null;   // the raw parts in the export (local or streamed), in order.
+                               // null: no export, or an old export with silences cut whose parts weren't stored
+}
+
+interface Transcription {      // GET /api/transcription
+  available: boolean;          // false before macOS 26, or when the engine is missing
+  reason: string | null;       // why not, in words ("Transcripts need macOS 26 or newer.")
+  automatic: string | null;    // the language "Automatic" uses on this Mac
+  languages: { id: string; name: string; installed: boolean }[];   // installed: the model is on this Mac
 }
 
 type RecorderPhase = "idle" | "countdown" | "recording" | "paused" | "finishing";
@@ -157,6 +198,10 @@ interface Settings {
   // ("shift+cmd+R" comes back as "cmd+shift+r"). Changing one re-registers the global shortcut at once.
   shortcutRecord: string;
   shortcutPause: string;
+  // Transcripts (macOS 26+; ignored before)
+  transcribe: boolean;           // transcribe new recordings after export; default true
+  transcribeLanguage: string | null;   // BCP-47; null = Automatic (the Mac's language)
+  transcribeTracks: "both" | "voice" | "system";
   // App
   launchAtLogin: boolean;
   notifyWhenDone: boolean;
@@ -215,7 +260,13 @@ interface About {
 | `POST /api/library/:id/{download,cancel,reveal,copy-link}` | | `Recording`. `copy-link` puts `shareLink` on the Mac's clipboard (`400` when there's none); `reveal` shows the file in Finder (`400` when cloud-only); `download` needs a stored cloud id (`400`); `cancel` is a no-op when idle. |
 | `POST /api/library/:id/delete-cloud` | | `Recording`; deletes the uploaded copies and clears `links` (and `shareLink`), keeps the local files. `400 bad_request` when the item is cloud-only (use `DELETE ?cloud=1`) or has no uploaded copies. Same error rules as `DELETE ?cloud=1`: `409 busy` while a job runs; if a cloud delete fails, `500 internal` and the copies that failed stay in `links`, with `error` set. |
 | `DELETE /api/library/:id?cloud=1` | | `204`; `cloud=1` also deletes the uploaded copies. No confirmation dialog on the Mac: the web UI asks. Local files go to the Trash. Without `cloud=1` the cloud copies stay, even for a cloud-only item (it only leaves the library). If a cloud delete fails: `500 internal`, the item stays with `error` set. `409 busy` while a job runs. |
-| `GET /media/:id/{final,raw}` | | the file; supports `Range` (206) so `<video>` can seek. One range per request (`bytes=a-b`, `a-`, `-n`); several ranges get the whole file (200); out of range is `416` with `Content-Range: bytes */<size>`. |
+| `GET /api/transcription` | | `Transcription` |
+| `GET /api/library/:id/transcript` | | `Transcript`; `404` when there's none. |
+| `PUT /api/library/:id/transcript` | `{ segments: { id?: string, start, end, text, speaker }[] }` | `Transcript`, with `edited: true`. Replaces every segment (empty text drops one); times in raw seconds, `0 ≤ start < end`; a segment keeps its word timings only if its id, text and times are unchanged. Rewrites the `.vtt`/`.srt` files and the subtitles in the export. `409 busy` while a job runs. |
+| `POST /api/library/:id/transcript` | `{ language?: string, tracks?: "both"\|"voice"\|"system" }` | `Recording` (job started, `transcript.status: "queued"`). Transcribes again from the raw capture; defaults come from Settings. `409 not_configured` before macOS 26 or without ffmpeg; `400` without the raw capture or without audio on the chosen tracks; `409 busy`. If it fails and there was a transcript, that one stays (`status: "done"`, with `error`). |
+| `GET /api/library/:id/transcript.vtt?media=final\|raw&lang=` | | WebVTT for `<track>`. `media=final` (default when exported) maps the cues to the export's time, dropping cut parts; `raw` keeps the capture's time. Where people talk at once, one cue holds both lines (cues never overlap). `404` with no transcript; `409 not_configured` for `final` when the export's cut parts are unknown (an older export with silences cut: export again). |
+| `GET /api/search?q=` | | `{ hits: { id: string, at: number, snippet: string }[] }`: recordings whose transcript has every word of `q` (case and accents ignored), with the raw time of the first match and the text around it. |
+| `GET /media/:id/{final,raw}` | | the file; supports `Range` (206) so `<video>` can seek, and `If-Range`: when it doesn't match the current `ETag` (size and modification time in ms) or `Last-Modified`, the whole file is sent (200). One range per request (`bytes=a-b`, `a-`, `-n`); several ranges get the whole file (200); out of range is `416` with `Content-Range: bytes */<size>`. |
 | `GET /media/:id/stream` | | `302` to a presigned S3 URL, or proxies Drive with `Range` |
 | `GET /media/:id/thumb.jpg` | | JPEG (up to 640×400), made once and cached as `thumb.jpg` in the recording folder; made again when the video is newer (after a re-export) |
 | `GET /media/:id/log` | | `text/plain` (`process.log`) |

@@ -1,4 +1,4 @@
-import type { Recording } from "@/lib/api"
+import { isTranscribing, type Recording } from "@/lib/api"
 
 export const filters = ["all", "starred", "uploaded", "failed"] as const
 export type Filter = (typeof filters)[number]
@@ -45,8 +45,17 @@ function fold(s: string) {
     .toLowerCase()
 }
 
-export function visible(items: Recording[], f: Filter, q: string) {
-  return items.filter((r) => matchesFilter(r, f) && matchesSearch(r, q))
+// visible: the recordings the filter and the search keep. `said` holds the
+// recordings whose transcript matched the search (from the app).
+export function visible(
+  items: Recording[],
+  f: Filter,
+  q: string,
+  said?: ReadonlyMap<string, unknown>
+) {
+  return items.filter(
+    (r) => matchesFilter(r, f) && (matchesSearch(r, q) || !!said?.has(r.id))
+  )
 }
 
 export function counts(items: Recording[]): Record<Filter, number> {
@@ -62,6 +71,12 @@ export type Tone = "ok" | "warn" | "bad" | "busy" | "idle"
 
 // status is a recording's state in words, and its colour.
 export function status(r: Recording): { label: string; tone: Tone } {
+  // A transcript runs after the export; its state shows until it's done.
+  if (
+    isTranscribing(r) &&
+    !["processing", "uploading", "downloading"].includes(r.status)
+  )
+    return { label: "Transcribing", tone: "busy" }
   switch (r.status) {
     case "recorded":
       return { label: "Not exported", tone: "idle" }

@@ -24,6 +24,17 @@ enum UploadError: LocalizedError {
     }
 }
 
+/// The Content-Type to upload a file with, by its extension (videos and their caption files).
+func uploadContentType(_ file: URL) -> String {
+    switch file.pathExtension.lowercased() {
+    case "mp4", "m4v": return "video/mp4"
+    case "mov": return "video/quicktime"
+    case "vtt": return "text/vtt; charset=utf-8"
+    case "srt": return "application/x-subrip; charset=utf-8"
+    default: return "application/octet-stream"
+    }
+}
+
 protocol Uploader {
     /// Uploads `file` and returns a shareable link.
     func upload(file: URL, name: String, progress: @escaping @Sendable (Double) -> Void) async throws -> String
@@ -184,7 +195,7 @@ struct S3Client: Uploader, RemoteStorage {
     func upload(file: URL, name: String, progress: @escaping @Sendable (Double) -> Void) async throws -> String {
         let key = name
         let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
-        let ct = "video/mp4"
+        let ct = uploadContentType(file)
         if size <= partSize {
             let data = try Data(contentsOf: file)
             let req = try request(method: "PUT", key: key, body: data, contentType: ct)

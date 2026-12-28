@@ -38,6 +38,9 @@ struct Recording: Codable, Identifiable, Equatable {
     var note: String?                  // e.g. echo-cancellation summary
     var hasMic = false
     var hasSystem = false
+    var transcript: TranscriptInfo?    // nil = never transcribed; the text is in transcript.json
+    var exportSegments: [Processor.Segment]?   // the raw parts the export kept, in order (for mapping captions)
+    var sidecars: [Sidecar]?           // caption files uploaded next to the video
 
     var base: String?                  // parent folder at recording time; nil = the default ~/Movies/MacRec
     var dir: URL { (base.map { URL(fileURLWithPath: $0) } ?? Paths.defaultRecordings).appendingPathComponent(folder) }
@@ -51,6 +54,14 @@ struct Recording: Codable, Identifiable, Equatable {
     var sizeBytes: Int64 {
         (try? FileManager.default.attributesOfItem(atPath: bestURL.path)[.size] as? Int64) ?? 0
     }
+}
+
+/// A file uploaded next to a recording's video (a caption file).
+struct Sidecar: Codable, Equatable, Sendable {
+    var tag: String        // "s3" / "drive"
+    var file: String       // e.g. transcript.en-US.vtt
+    var link: String
+    var key: String?       // S3 object key / Drive file id, for deleting it
 }
 
 @MainActor
@@ -70,6 +81,9 @@ final class Library: ObservableObject {
             // anything left mid-flight by a crash/quit becomes retryable
             for i in items.indices where items[i].status == .processing || items[i].status == .uploading || items[i].status == .downloading {
                 items[i].status = .failed; items[i].error = "Interrupted"
+            }
+            for i in items.indices where [.queued, .downloading, .transcribing].contains(items[i].transcript?.status) {
+                items[i].transcript = TranscriptInfo(status: .failed, error: "Interrupted", engine: items[i].transcript?.engine)
             }
         }
     }
@@ -104,6 +118,12 @@ final class Library: ObservableObject {
     func setProgress(_ id: UUID, _ p: Double) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         items[i].progress = p
+    }
+    /// Transcription progress ticks: no disk write either.
+    func setTranscriptProgress(_ id: UUID, _ p: Double, status: TranscriptInfo.Status) {
+        guard let i = items.firstIndex(where: { $0.id == id }), items[i].transcript != nil else { return }
+        items[i].transcript?.progress = min(max(p, 0), 1)
+        items[i].transcript?.status = status
     }
     func rename(_ id: UUID, to t: String) { let v = t.trimmingCharacters(in: .whitespaces); if !v.isEmpty { update(id) { $0.title = v } } }
     func get(_ id: UUID) -> Recording? { items.first { $0.id == id } }

@@ -23,10 +23,12 @@ export function RecordingList({
   items,
   actions,
   canUpload,
+  said,
 }: {
   items: Recording[]
   actions: CardActions
   canUpload: boolean
+  said?: ReadonlyMap<string, { snippet: string }>
 }) {
   return (
     <div className="overflow-x-auto rounded-2xl glass">
@@ -48,7 +50,13 @@ export function RecordingList({
         </thead>
         <tbody>
           {items.map((r) => (
-            <Row key={r.id} r={r} actions={actions} canUpload={canUpload} />
+            <Row
+              key={r.id}
+              r={r}
+              actions={actions}
+              canUpload={canUpload}
+              said={said?.get(r.id)?.snippet}
+            />
           ))}
         </tbody>
       </table>
@@ -60,10 +68,12 @@ function Row({
   r,
   actions,
   canUpload,
+  said,
 }: {
   r: Recording
   actions: CardActions
   canUpload: boolean
+  said?: string
 }) {
   const href = `/recordings/${encodeURIComponent(r.id)}`
   const busy = isBusy(r)
@@ -108,6 +118,11 @@ function Row({
             )}
           </span>
         </div>
+        {said && (
+          <p className="truncate text-xs text-muted-foreground italic">
+            “{said}”
+          </p>
+        )}
       </td>
       <td className="px-2 py-2 whitespace-nowrap text-muted-foreground">
         {when(r.createdAt)}

@@ -22,7 +22,7 @@ import { Input } from "@/components/ui/input"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { type Recording } from "@/lib/api"
+import { api, type Recording, type SearchHit } from "@/lib/api"
 import { plural, shortcutKeys } from "@/lib/format"
 import { asFilter, counts, filterLabel, filters, visible } from "@/lib/library"
 import { setSearchParams, useSearchParam } from "@/lib/router"
@@ -81,8 +81,9 @@ export function LibraryPage() {
     remove: setDeleting,
   }
 
+  const said = useTranscriptSearch(deferred)
   const n = items ? counts(items) : undefined
-  const shown = items ? visible(items, filter, deferred) : undefined
+  const shown = items ? visible(items, filter, deferred, said) : undefined
   const latest =
     items && filter === "all" && !deferred.trim()
       ? [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
@@ -207,6 +208,7 @@ export function LibraryPage() {
           items={shown}
           actions={cardActions}
           canUpload={canUpload}
+          said={said}
         />
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
@@ -216,6 +218,7 @@ export function LibraryPage() {
               recording={r}
               actions={cardActions}
               canUpload={canUpload}
+              said={said.get(r.id)?.snippet}
             />
           ))}
         </div>
@@ -234,6 +237,34 @@ export function LibraryPage() {
     </>
   )
 }
+
+// useTranscriptSearch asks the app which recordings' transcripts have every
+// word of the query (the text stays on the Mac, not in the list).
+function useTranscriptSearch(q: string) {
+  const [hits, setHits] = React.useState<{
+    q: string
+    map: Map<string, SearchHit>
+  }>({ q: "", map: new Map() })
+  const query = q.trim()
+  React.useEffect(() => {
+    if (!query) return
+    let live = true
+    const t = setTimeout(() => {
+      api.search(query).then(
+        (r) =>
+          live &&
+          setHits({ q: query, map: new Map(r.hits.map((h) => [h.id, h])) }),
+        () => live && setHits({ q: query, map: new Map() })
+      )
+    }, 150)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [query])
+  return query && hits.q === query ? hits.map : empty
+}
+const empty = new Map<string, SearchHit>()
 
 type View = "cards" | "list"
 

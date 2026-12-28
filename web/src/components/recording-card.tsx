@@ -39,10 +39,13 @@ export function RecordingCard({
   recording: r,
   actions,
   canUpload,
+  said,
 }: {
   recording: Recording
   actions: CardActions
   canUpload: boolean
+  // what was said that matched the library's search
+  said?: string
 }) {
   const href = `/recordings/${encodeURIComponent(r.id)}`
   const busy = isBusy(r)
@@ -116,6 +119,11 @@ export function RecordingCard({
           </Link>
           <StatusChip recording={r} className="shrink-0" />
         </div>
+        {said && (
+          <p className="line-clamp-2 text-xs text-muted-foreground italic">
+            “{said}”
+          </p>
+        )}
         <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
           <span className="truncate">{when(r.createdAt)}</span>
           {r.sizeBytes > 0 && (

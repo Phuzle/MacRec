@@ -88,6 +88,7 @@ export const settingsSections = [
   "audio",
   "auto-zoom",
   "export",
+  "transcripts",
   "uploads",
   "shortcuts",
   "storage",

@@ -153,6 +153,7 @@ describe("playable", () => {
             stream: null,
             thumb: null,
             log: null,
+            captions: null,
           },
         })
       )
@@ -166,6 +167,7 @@ describe("playable", () => {
             stream: "/media/r1/stream",
             thumb: null,
             log: null,
+            captions: null,
           },
         })
       )

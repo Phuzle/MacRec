@@ -23,6 +23,7 @@ import { DeleteDialog } from "@/components/delete-dialog"
 import { LogDialog } from "@/components/log-dialog"
 import { Facts, PageHeader } from "@/components/page"
 import { StatusChip } from "@/components/status-chip"
+import { TranscriptPanel } from "@/components/transcript-panel"
 import { TrimEditor } from "@/components/trim-editor"
 import { useBusy } from "@/lib/busy"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -54,6 +55,7 @@ import {
   api,
   ApiError,
   isBusy,
+  isTranscribing,
   type Destination,
   type ExportProfile,
   type Recording,
@@ -65,6 +67,8 @@ import { profiles } from "@/lib/options"
 import { Link, navigate } from "@/lib/router"
 import { plainError } from "@/lib/library"
 import { isWhole, toSave } from "@/lib/trim"
+import { playbackSpot, type Spot } from "@/lib/player"
+import { withParam } from "@/lib/transcript"
 import { useLive } from "@/lib/use-live"
 import {
   destinationName,
@@ -146,6 +150,7 @@ export function RecordingPage({ id }: { id: string }) {
       key={r.id}
       recording={r}
       defaultProfile={settings?.exportProfile ?? "share"}
+      defaultLanguage={settings?.transcribeLanguage ?? null}
       destinationsOn={{
         s3: !!settings?.uploadS3,
         drive: !!settings?.uploadDrive,
@@ -157,10 +162,12 @@ export function RecordingPage({ id }: { id: string }) {
 function RecordingView({
   recording: r,
   defaultProfile,
+  defaultLanguage,
   destinationsOn,
 }: {
   recording: Recording
   defaultProfile: ExportProfile
+  defaultLanguage: string | null
   destinationsOn: Record<Destination, boolean>
 }) {
   const actions = useRecordingActions()
@@ -190,6 +197,32 @@ function RecordingView({
   const [logOpen, setLogOpen] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
   const stopAt = React.useRef<number | null>(null)
+  // Bumped after a transcript edit, so the player loads the captions again.
+  const [captionsVersion, setCaptionsVersion] = React.useState(0)
+  // The app's address carries the files' versions; the counter covers a save
+  // that lands within the same millisecond.
+  const captions = r.media.captions
+    ? withParam(
+        withParam(
+          r.media.captions,
+          "media",
+          source === "raw" ? "raw" : "final"
+        ),
+        "n",
+        String(captionsVersion)
+      )
+    : null
+  // Where playback was, so a new copy of the same video (the export replaced
+  // after the subtitles went in) picks up there instead of at 0.
+  const resume = React.useRef<Spot | null>(null)
+  const transcribing = isTranscribing(r)
+  // A transcript runs as the recording's job, after any export.
+  const jobRunning =
+    r.status === "processing" ||
+    r.status === "uploading" ||
+    r.status === "downloading"
+  const progress =
+    jobRunning || !transcribing ? r.progress : (r.transcript?.progress ?? 0)
 
   const trimDirty =
     trimTouched &&
@@ -372,13 +405,17 @@ function RecordingView({
                   ? "Exporting"
                   : r.status === "uploading"
                     ? "Uploading"
-                    : "Downloading"}
+                    : r.status === "downloading"
+                      ? "Downloading"
+                      : r.transcript?.status === "downloading"
+                        ? "Downloading the speech model"
+                        : "Transcribing"}
               </span>
               <span className="text-muted-foreground tabular-nums">
-                {Math.round(r.progress * 100)}%
+                {Math.round(progress * 100)}%
               </span>
             </div>
-            <Progress value={r.progress * 100} aria-label="Progress" />
+            <Progress value={progress * 100} aria-label="Progress" />
           </div>
           <Button variant="outline" size="sm" onClick={() => actions.cancel(r)}>
             <XIcon />
@@ -401,18 +438,39 @@ function RecordingView({
               onLoadedMetadata={(e) => {
                 const d = e.currentTarget.duration
                 if (Number.isFinite(d) && d > 0) setVideoDuration(d)
+                const was = resume.current
                 if (trimTouched) e.currentTarget.currentTime = trim.start
+                else if (was && was.source === source && was.time > 0) {
+                  e.currentTarget.currentTime = was.time
+                  if (was.playing) void e.currentTarget.play()
+                }
               }}
               onTimeUpdate={(e) => {
                 const t = e.currentTarget.currentTime
                 setTime(t)
+                resume.current =
+                  playbackSpot(e.currentTarget, source) ?? resume.current
                 if (stopAt.current !== null && t >= stopAt.current) {
                   e.currentTarget.pause()
                   stopAt.current = null
                 }
               }}
-              onPause={() => (stopAt.current = null)}
-            />
+              onPause={(e) => {
+                stopAt.current = null
+                resume.current =
+                  playbackSpot(e.currentTarget, source) ?? resume.current
+              }}
+            >
+              {captions && (
+                <track
+                  key={captions}
+                  kind="captions"
+                  label={languageName(r.transcript?.languages[0])}
+                  srcLang={r.transcript?.languages[0]?.split("-")[0] ?? "en"}
+                  src={captions}
+                />
+              )}
+            </video>
           ) : (
             <div className="flex size-full items-center justify-center text-white/60">
               Nothing to play on this Mac.
@@ -493,6 +551,18 @@ function RecordingView({
           )}
         </section>
       )}
+
+      <TranscriptPanel
+        recording={r}
+        source={source}
+        time={time}
+        onSeek={(t) => {
+          seek(t)
+          void video.current?.play()
+        }}
+        onSaved={() => setCaptionsVersion((n) => n + 1)}
+        defaultLanguage={defaultLanguage}
+      />
 
       <div className="grid gap-8 lg:grid-cols-2">
         <section aria-label="Export" className="flex flex-col gap-3">
@@ -774,4 +844,18 @@ function TitleEdit({
       className="-mx-1.5 w-[calc(100%+0.75rem)] min-w-0 truncate rounded-md bg-transparent px-1.5 outline-none hover:bg-muted focus:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
     />
   )
+}
+
+// languageName: "en-US" → "English (United States)", in the browser's language.
+function languageName(tag: string | undefined) {
+  if (!tag) return "Captions"
+  try {
+    return (
+      new Intl.DisplayNames([navigator.language], { type: "language" }).of(
+        tag
+      ) ?? tag
+    )
+  } catch {
+    return tag
+  }
 }

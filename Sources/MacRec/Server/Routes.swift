@@ -82,6 +82,28 @@ enum Routes {
         api.post("library/:id/reveal") { _, ctx in APIJSON.response(try await Backend.reveal(try ctx.parameters.require("id"))) }
         api.post("library/:id/copy-link") { _, ctx in APIJSON.response(try await Backend.copyLink(try ctx.parameters.require("id"))) }
         api.post("library/:id/delete-cloud") { _, ctx in APIJSON.response(try await Backend.deleteCloud(try ctx.parameters.require("id"))) }
+        // Transcripts
+        api.get("transcription") { _, _ in APIJSON.response(await Backend.transcription()) }
+        api.get("search") { req, _ in
+            APIJSON.response(await Backend.search(req.uri.queryParameters["q"].map(String.init) ?? ""))
+        }
+        api.get("library/:id/transcript") { _, ctx in APIJSON.response(try await Backend.transcript(try ctx.parameters.require("id"))) }
+        api.put("library/:id/transcript") { req, ctx in
+            let id = try ctx.parameters.require("id")
+            let b = try await req.json(Backend.TranscriptEdit.self, context: ctx)
+            return APIJSON.response(try await Backend.putTranscript(id, b))
+        }
+        api.post("library/:id/transcript") { req, ctx in
+            let id = try ctx.parameters.require("id")
+            let b = try await req.json(Backend.TranscribeBody.self, context: ctx)
+            return APIJSON.response(try await Backend.startTranscript(id, b))
+        }
+        api.get("library/:id/transcript.vtt") { req, ctx in
+            let q = req.uri.queryParameters
+            let vtt = try await Backend.captions(try ctx.parameters.require("id"), media: q["media"].map(String.init), language: q["lang"].map(String.init))
+            return Response(status: .ok, headers: [.contentType: "text/vtt; charset=utf-8", .cacheControl: "no-store"],
+                            body: .init(byteBuffer: ByteBuffer(string: vtt)))
+        }
         api.delete("library/:id") { req, ctx in
             let cloud = ["1", "true"].contains(req.uri.queryParameters["cloud"].map(String.init) ?? "")
             try await Backend.delete(try ctx.parameters.require("id"), cloud: cloud)

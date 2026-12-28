@@ -46,6 +46,8 @@ final class RecorderController: ObservableObject {
     private var engineRef = RecordingEngine()
     let disk = DiskWatch.shared
     private var lastDiskCheck = Date.distantPast
+    let live = LiveExport.shared
+    private var lastLiveTick = Date.distantPast
     /// This recording was stopped because the disk was nearly full.
     private var stoppedForSpace = false
 
@@ -241,6 +243,8 @@ final class RecorderController: ObservableObject {
         stoppedForSpace = false
         disk.beginRecording(folder: dir, settings: settings)
         lastDiskCheck = Date()
+        live.begin(folder: dir, raw: rawURL, settings: settings)
+        lastLiveTick = Date()
         if case .window(let w) = source { cursor.start(windowID: w.windowID) } else { cursor.start() }
         accumulated = 0; runningSince = Date(); elapsed = 0
         state = .recording
@@ -250,6 +254,11 @@ final class RecorderController: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.elapsed = self.accumulated + (self.runningSince.map { Date().timeIntervalSince($0) } ?? 0)
+                // Every 10 s: the live export's next piece, when the Mac has room for it.
+                if Date().timeIntervalSince(self.lastLiveTick) >= 10 {
+                    self.lastLiveTick = Date()
+                    self.live.tick(written: self.engineRef.writtenSeconds, dropped: self.engineRef.droppedFrames)
+                }
                 // Every 5 s: the disk. Stop and save before it fills up, while there's room to finish the file.
                 if Date().timeIntervalSince(self.lastDiskCheck) >= 5 {
                     self.lastDiskCheck = Date()
@@ -311,6 +320,7 @@ final class RecorderController: ObservableObject {
         guard state == .recording || state == .paused, let cur = current else { return }
         state = .finishing
         timer?.invalidate(); timer = nil
+        live.end(closed: true)
         do {
             let r = try await engineRef.stop()
             cursor.stop(writeTo: Paths.recordings.appendingPathComponent(cur.folder).appendingPathComponent("cursor.json"),
@@ -339,6 +349,7 @@ final class RecorderController: ObservableObject {
 
     private func teardown() {
         timer?.invalidate(); timer = nil
+        live.end(closed: false)   // a no-op after a normal stop (it closed the pieces already)
         disk.endRecording()
         stoppedForSpace = false
         hud.hide(); bubble.hide()

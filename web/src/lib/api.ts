@@ -108,6 +108,14 @@ export interface RecorderState {
   lastError: string | null
   mic: { level: number; warning: string | null }
   storage: Disk | null
+  liveExport: LiveExport | null
+}
+
+// Export while recording, during a recording (docs/api.md).
+export interface LiveExport {
+  status: "working" | "waiting" | "upToDate"
+  text: string | null
+  doneSeconds: number
 }
 
 // Room left for recording (docs/api.md, "Disk"). minutesLeft is at the
@@ -172,6 +180,8 @@ export interface Settings {
   normalizeLoudness: boolean
   trimSilence: boolean
   hardwareEncode: boolean
+  liveExport: boolean
+  liveExportOnlyOnPower: boolean
   mixToSingleTrack: boolean
   // Auto-zoom
   autoZoom: boolean

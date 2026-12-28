@@ -305,6 +305,7 @@ struct HUDView: View {
     @ObservedObject var ctl: RecorderController
     @ObservedObject private var store = SettingsStore.shared   // shortcuts and devices in the labels
     @ObservedObject private var disk = DiskWatch.shared
+    @ObservedObject private var live = LiveExport.shared
     var onShrink: () -> Void = {}
     @State private var levels = [Float](repeating: 0, count: 26)
 
@@ -361,6 +362,7 @@ struct HUDView: View {
         if s.recordSystemAudio { parts.append("System audio") }
         parts.append(ctl.cameraShown ? InputDevices.cameraName(s) : "No camera")
         if let w = ctl.micWarning, ctl.state == .recording, !ctl.micIsOff { parts.append(w) }
+        if let l = live.statusText { parts.append(l) }
         return parts.joined(separator: "  ·  ")
     }
 

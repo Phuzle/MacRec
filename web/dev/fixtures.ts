@@ -288,6 +288,8 @@ export function defaultSettings(): Settings {
     normalizeLoudness: true,
     trimSilence: false,
     hardwareEncode: false,
+    liveExport: true,
+    liveExportOnlyOnPower: false,
     mixToSingleTrack: true,
     autoZoom: false,
     zoomLevel: 1.8,

@@ -83,11 +83,12 @@ struct RecorderStateDTO: Encodable, Sendable, Equatable {
     @Null var lastError: String?
     let mic: Mic
     @Null var storage: DiskDTO?
+    @Null var liveExport: LiveExportDTO?
 
     /// Equal apart from the clock, the mic level and the minutes left, which change all the time.
     func sameExceptTicking(_ o: RecorderStateDTO) -> Bool {
         phase == o.phase && countdown == o.countdown && lastError == o.lastError && mic.warning == o.mic.warning
-            && storage?.level == o.storage?.level
+            && storage?.level == o.storage?.level && liveExport?.text == o.liveExport?.text
     }
 }
 
@@ -119,6 +120,13 @@ struct DiskDTO: Encodable, Sendable, Equatable {
     init(_ r: DiskSpace.Reading) {
         freeBytes = r.freeBytes; reserveBytes = r.reserveBytes; level = r.level.rawValue; minutesLeft = r.minutesLeft
     }
+}
+
+/// Export while recording, during a recording: what it's doing and how much of the video is done.
+struct LiveExportDTO: Encodable, Sendable, Equatable {
+    let status: String            // working | waiting | upToDate
+    @Null var text: String?       // "Exporting as you go" / "Export waiting (the Mac is busy)"
+    let doneSeconds: Double
 }
 
 struct CleanupDTO: Encodable, Sendable {

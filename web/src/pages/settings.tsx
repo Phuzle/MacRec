@@ -598,6 +598,26 @@ function ExportSection({ s, patch }: P) {
         <Toggle
           s={s}
           patch={patch}
+          k="liveExport"
+          label="Export while recording"
+          description={
+            s.autoZoom || s.trimSilence
+              ? "Encodes the video as you record, when the Mac has room for it, so the export after you stop takes seconds. Not used yet with auto-zoom or Trim long silences on."
+              : "Encodes the video as you record, when the Mac has room for it, so the export after you stop takes seconds."
+          }
+          disabled={!s.autoProcess}
+        />
+        <Toggle
+          s={s}
+          patch={patch}
+          k="liveExportOnlyOnPower"
+          label="Only on power"
+          description="Wait while the Mac runs on battery."
+          disabled={!s.autoProcess || !s.liveExport}
+        />
+        <Toggle
+          s={s}
+          patch={patch}
           k="hardwareEncode"
           label="Encode with the media engine"
           description="Share and Web only. Uses about a third of the CPU, but the files come out several times larger. Archive always uses x265."

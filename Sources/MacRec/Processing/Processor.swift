@@ -321,8 +321,11 @@ struct Processor {
 
     /// The export's ffmpeg arguments (without the -progress options) and the length of the output, for progress. Exposed for tests.
     /// With `segments` (silence trimming) the user's trim is already in the segments, so no -ss/-to is added.
+    /// `copyVideo`: `videoSource` is already the finished video (the live export's joined pieces): it's copied in, not
+    /// encoded again. Only without segments or a trim.
     static func exportArgs(rec: Recording, s: AppSettings, videoSource: URL? = nil, micOverride: URL? = nil, segments: [Segment]? = nil,
-                           skipRnnoise: Bool = false, injectNaN: Bool = false, output: String) -> (args: [String], duration: Double) {
+                           skipRnnoise: Bool = false, injectNaN: Bool = false, copyVideo: Bool = false,
+                           output: String) -> (args: [String], duration: Double) {
         var args = ["-i", rec.rawURL.path]
         var next = 1
         if let v = videoSource { args += ["-i", v.path]; next += 1 }
@@ -339,7 +342,8 @@ struct Processor {
             if g.maps.count > 1 { args += audio + audioTrackMetadata(Array(g.maps.dropFirst())) }
             outDur = segs.reduce(0) { $0 + $1.length }
         } else {
-            args += videoArgs(s.exportProfile, hardware: s.hardwareEncode)
+            args += copyVideo && videoSource != nil ? ["-c:v", "copy", "-movflags", "+faststart"]
+                : videoArgs(s.exportProfile, hardware: s.hardwareEncode)
             args += ["-map", videoSource == nil ? "0:v:0" : "1:v:0"]
             if let g = filterGraph(hasSystem: rec.hasSystem, hasMic: rec.hasMic, s: s, micInput: micLabel,
                                    skipRnnoise: skipRnnoise, injectNaN: injectNaN) {
@@ -361,7 +365,7 @@ struct Processor {
     /// Runs ffmpeg and reports progress 0...1 using `-progress pipe:1`. Writes `final.partial.mp4`, renamed to `final.mp4` only on
     /// success, and the whole ffmpeg log to `process.log`. If RNNoise is on and the log shows NaN, runs once more without it.
     static func run(rec: Recording, settings s: AppSettings, videoSource: URL? = nil, micOverride: URL? = nil, skipRnnoise: Bool = false,
-                    onProgress: @escaping @Sendable (Double) -> Void) async throws -> Output {
+                    copyVideo: Bool = false, onProgress: @escaping @Sendable (Double) -> Void) async throws -> Output {
         guard let ff = FFmpeg.path else { throw ProcessError.noFFmpeg }
         let log = rec.dir.appendingPathComponent("process.log")
         try? FileManager.default.removeItem(at: log)
@@ -371,18 +375,18 @@ struct Processor {
         // Dev check of the fallback: MACREC_FORCE_RNNOISE_NAN=1 makes the first run with arnndn produce NaN audio.
         injectNaN = rnnoise && ProcessInfo.processInfo.environment["MACREC_FORCE_RNNOISE_NAN"] != nil
         #endif
-        let segments = s.trimSilence ? await detectSpeech(ff: ff, rec: rec, s: s, micOverride: micOverride, log: log) : nil
+        let segments = s.trimSilence && !copyVideo ? await detectSpeech(ff: ff, rec: rec, s: s, micOverride: micOverride, log: log) : nil
         let kept = segments.map { exportedLengths($0, fps: s.fps) }
             ?? [trimRange(duration: rec.duration, trimStart: rec.trimStart, trimEnd: rec.trimEnd)]
         do {
             return Output(file: try await runOnce(ff: ff, rec: rec, s: s, videoSource: videoSource, micOverride: micOverride,
-                                                  segments: segments, skipRnnoise: !rnnoise, injectNaN: injectNaN, log: log, onProgress: onProgress),
+                                                  segments: segments, skipRnnoise: !rnnoise, injectNaN: injectNaN, copyVideo: copyVideo, log: log, onProgress: onProgress),
                           kept: kept)
         } catch let e as FFmpegFailure where rnnoise && e.log.contains("NaN") {
             appendLog("\n--- ffmpeg produced NaN audio with RNNoise (arnndn); running once more without it ---\n\n", to: log)
             do {
                 return Output(file: try await runOnce(ff: ff, rec: rec, s: s, videoSource: videoSource, micOverride: micOverride,
-                                                      segments: segments, skipRnnoise: true, injectNaN: false, log: log, onProgress: onProgress),
+                                                      segments: segments, skipRnnoise: true, injectNaN: false, copyVideo: copyVideo, log: log, onProgress: onProgress),
                               rnnoiseSkipped: true, kept: kept)
             } catch let e as FFmpegFailure { throw ProcessError.failed(e.short) }
         } catch let e as FFmpegFailure { throw ProcessError.failed(e.short) }
@@ -391,7 +395,8 @@ struct Processor {
     private struct FFmpegFailure: Error { let log: String; let short: String }
 
     private static func runOnce(ff: String, rec: Recording, s: AppSettings, videoSource: URL?, micOverride: URL?, segments: [Segment]?,
-                                skipRnnoise: Bool, injectNaN: Bool, log: URL, onProgress: @escaping @Sendable (Double) -> Void) async throws -> String {
+                                skipRnnoise: Bool, injectNaN: Bool, copyVideo: Bool = false, log: URL,
+                                onProgress: @escaping @Sendable (Double) -> Void) async throws -> String {
         let out = "final.mp4"
         let outURL = rec.dir.appendingPathComponent(out)
         let partURL = rec.dir.appendingPathComponent("final.partial.mp4")
@@ -399,7 +404,7 @@ struct Processor {
         try? fm.removeItem(at: partURL)
 
         let built = exportArgs(rec: rec, s: s, videoSource: videoSource, micOverride: micOverride, segments: segments,
-                               skipRnnoise: skipRnnoise, injectNaN: injectNaN, output: partURL.path)
+                               skipRnnoise: skipRnnoise, injectNaN: injectNaN, copyVideo: copyVideo, output: partURL.path)
         let args = ["-y", "-hide_banner", "-loglevel", "level+info", "-nostats", "-progress", "pipe:1"] + built.args
         let total = built.duration
         let p = Process()
@@ -444,7 +449,7 @@ struct Processor {
         return t.isEmpty ? "ffmpeg failed" : t
     }
 
-    private static func appendLog(_ text: String, to url: URL) {
+    static func appendLog(_ text: String, to url: URL) {
         let d = Data(text.utf8)
         if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(d); try? h.close() }
         else { try? d.write(to: url) }

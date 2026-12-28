@@ -81,6 +81,8 @@ struct AppSettings: Codable, Equatable {
     @DefaultFalse var liveCleanMic = false   // extra live-cleaned mic track in the raw recording
     @DefaultFalse var zoomOnlyBursts = false   // only zoom when several clicks happen close together
     @DefaultFalse var hardwareEncode = false   // Share and Web with the media engine: far less CPU, much bigger files
+    var liveExportOn: Bool?                    // export while recording; nil = on
+    @DefaultFalse var liveExportOnlyOnPower = false   // live export waits while on battery
     var exportProfile: ExportProfile = .share
     var rnnoiseModelPath = ""   // optional .rnnn model for ffmpeg arnndn; blank = the bundled sh.rnnn
     @DefaultFalse var rnnoiseEnabled = false   // "RNNoise (experimental)": arnndn can produce NaN audio, so off by default
@@ -147,6 +149,7 @@ extension AppSettings {
 
 extension AppSettings {
     var transcribe: Bool { get { transcribeOn ?? true } set { transcribeOn = newValue } }
+    var liveExport: Bool { get { liveExportOn ?? true } set { liveExportOn = newValue } }
     var transcribeTracks: TranscribeTracks { get { transcribeWhich ?? .both } set { transcribeWhich = newValue } }
 }
 

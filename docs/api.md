@@ -134,6 +134,11 @@ interface RecorderState {
   lastError: string | null;
   mic: { level: number; warning: string | null };   // level 0...1
   storage: Disk | null;        // room left for recording; null until the first reading
+  liveExport: {                // export while recording, during a recording; null when it isn't used for this one
+    status: "working" | "waiting" | "upToDate";
+    text: string | null;       // "Exporting as you go" / "Export waiting (the Mac is busy)"
+    doneSeconds: number;       // seconds of the recording already exported
+  } | null;
 }
 
 // Room left on the recordings folder's volume. While recording: at the recording's write rate, read every 5 s.
@@ -178,6 +183,8 @@ interface Settings {
   normalizeLoudness: boolean;
   trimSilence: boolean;
   hardwareEncode: boolean;       // Share and Web with VideoToolbox (h264_videotoolbox) instead of x264; default false
+  liveExport: boolean;           // encode the video while recording (not yet with autoZoom or trimSilence); default true
+  liveExportOnlyOnPower: boolean; // live export waits on battery; default false
   mixToSingleTrack: boolean;
   // Auto-zoom
   autoZoom: boolean;

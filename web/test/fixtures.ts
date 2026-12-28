@@ -43,6 +43,7 @@ export function recorder(patch: Partial<RecorderState> = {}): RecorderState {
     lastError: null,
     mic: { level: 0, warning: null },
     storage: null,
+    liveExport: null,
     ...patch,
   }
 }

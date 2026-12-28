@@ -42,8 +42,10 @@ import Foundation
         #expect(r.perSecond == 3 * 48_000 * 4 + 2 * 16_000 * 2)
         #expect(r.bytes(rawBytes: 0, seconds: 0) == DiskSpace.minimumReserve, "never under 1 GB")
         #expect(r.bytes(rawBytes: 10 * gb, seconds: 0) == 200_000_000 + Int64(13.5 * Double(gb)))
-        s.exportProfile = .archive; s.autoZoom = false
+        s.exportProfile = .archive; s.autoZoom = false; s.trimSilence = false; s.liveExport = false
         #expect(abs(DiskSpace.Reserve.forExport(s).perRawByte - 0.8) < 1e-9)
+        s.liveExport = true
+        #expect(abs(DiskSpace.Reserve.forExport(s).perRawByte - 1.6) < 1e-9, "export while recording: the joined pieces sit next to the export")
         s.autoProcess = false; s.transcribe = false
         #expect(DiskSpace.Reserve.forExport(s) == DiskSpace.Reserve(), "nothing runs after: only the base")
     }

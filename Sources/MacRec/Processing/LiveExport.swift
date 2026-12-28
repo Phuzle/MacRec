@@ -32,6 +32,9 @@ struct ResourceGate {
 /// Reads the gate's inputs from the system.
 final class SystemReadings: @unchecked Sendable {
     private var lastTicks: [UInt64]?
+    private var lastAt = Date.distantPast
+    /// A CPU reading over less than this is noise (a piece that ended just before a tick): wait for a longer one.
+    static let minCPUWindow: TimeInterval = 2
     private var pressureAt = Date.distantPast
     private var source: DispatchSourceMemoryPressure?
     private let lock = NSLock()
@@ -47,8 +50,19 @@ final class SystemReadings: @unchecked Sendable {
 
     var memoryPressure: Bool { lock.withLock { Date().timeIntervalSince(pressureAt) < 30 } }
 
+    /// Seconds since the CPU baseline.
+    var cpuWindow: TimeInterval { Date().timeIntervalSince(lastAt) }
+
     /// Busy share of all cores since the last call (nil the first time).
     func cpuBusy() -> Double? {
+        guard let ticks = cpuTicks() else { return nil }
+        defer { lastTicks = ticks; lastAt = Date() }
+        guard let last = lastTicks, ticks[1] > last[1] else { return nil }
+        return Double(ticks[0] &- last[0]) / Double(ticks[1] - last[1])
+    }
+
+    /// Busy and total ticks over all cores since boot.
+    private func cpuTicks() -> [UInt64]? {
         var count: natural_t = 0
         var info: processor_info_array_t?
         var infoCount: mach_msg_type_number_t = 0
@@ -66,9 +80,7 @@ final class SystemReadings: @unchecked Sendable {
             ticks[0] += user + sys + nice
             ticks[1] += user + sys + nice + idle
         }
-        defer { lastTicks = ticks }
-        guard let last = lastTicks, ticks[1] > last[1] else { return nil }
-        return Double(ticks[0] &- last[0]) / Double(ticks[1] - last[1])
+        return ticks
     }
 
     /// Resets the CPU baseline (after a piece ran, its own load mustn't count).
@@ -132,6 +144,8 @@ final class LiveExport: ObservableObject {
             if droppedNow > 0 { job?.cancel(); job = nil; status = .waiting("the recording dropped frames"); readings.resetCPU() }
             return
         }
+        // A piece ended moments ago: the CPU since then says nothing yet. Look again at the next tick.
+        if readings.cpuWindow < SystemReadings.minCPUWindow, droppedNow == 0 { return }
         let r = ResourceGate.Readings(droppedRecently: droppedNow > 0, cpuBusy: readings.cpuBusy(),
                                       thermal: ProcessInfo.processInfo.thermalState, memoryPressure: readings.memoryPressure,
                                       lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,

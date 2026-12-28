@@ -27,7 +27,12 @@ import Foundation
         let a = LivePieces.args(raw: URL(fileURLWithPath: "/r/raw.mov"), start: 24, end: 36, s: s, out: URL(fileURLWithPath: "/r/live/0002.mp4"))
         let vf = a[a.firstIndex(of: "-vf")! + 1]
         #expect(a[a.firstIndex(of: "-ss")! + 1] == "22.000", "2 s of pre-roll")
-        #expect(vf.hasPrefix("fps=60:start_time=0,trim=start_frame=120:end_frame=840,setpts=PTS-STARTPTS,scale="))
+        #expect(vf.hasPrefix("fps=60:start_time=0,trim=start_pts=1440:end_pts=2160,setpts=PTS-STARTPTS,scale="),
+                "frame numbers on the whole file's grid")
+        #expect(a.contains("-noaccurate_seek") && a.contains("-copyts"), "keeps the frame still on screen at the seek point")
+        #expect(!vf.contains("tpad"), "pieces made while recording aren't padded")
+        let tail = LivePieces.args(raw: URL(fileURLWithPath: "/r/raw.mov"), start: 36, end: 41.3, s: s, out: URL(fileURLWithPath: "/r/live/0003.mp4"), pad: true)
+        #expect(tail[tail.firstIndex(of: "-vf")! + 1].hasSuffix("tpad=stop_mode=clone:stop=-1"))
         #expect(a[a.firstIndex(of: "-frames:v")! + 1] == "720")
         #expect(a.contains("libx264") && !a.contains("+faststart") && a.contains("-an"))
         #expect(a.contains("expr:gte(t,n_forced*2)"))
@@ -106,6 +111,30 @@ import Foundation
         return d
     }
 
+    /// Pieces cut at `cuts` from `raw`, joined, against one run over the whole file: the same frames, one by one.
+    func comparePieces(raw: URL, cuts: [Double], fps: Int, in dir: URL) async throws -> (joined: [String], whole: [String]) {
+        var s = AppSettings(); s.fps = fps; s.exportProfile = .share
+        let lossless = ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0"]
+        var pieces: [LivePieces.Piece] = []
+        try FileManager.default.createDirectory(at: LivePieces.dir(dir), withIntermediateDirectories: true)
+        for (i, (a, b)) in zip(cuts, cuts.dropFirst()).enumerated() {
+            let name = String(format: "%04d.mp4", i + 1)
+            try await LivePieces.run(LivePieces.args(raw: raw, start: a, end: b, s: s, out: LivePieces.dir(dir).appendingPathComponent(name),
+                                                     codec: lossless, pad: i == cuts.count - 2), gentle: false)
+            pieces.append(.init(file: name, start: a, end: b, frames: LivePieces.frames(a, b, fps: fps)))
+        }
+        let list = dir.appendingPathComponent("list.txt"), joined = dir.appendingPathComponent("joined.mp4")
+        try LivePieces.listFile(pieces, in: LivePieces.dir(dir)).write(to: list, atomically: true, encoding: .utf8)
+        try await LivePieces.run(LivePieces.joinArgs(list: list, out: joined), gentle: false)
+        let whole = dir.appendingPathComponent("whole.mp4")
+        _ = try run(["-i", raw.path, "-vf", "fps=\(fps):start_time=0," + Processor.videoFilter(.share)!] + lossless + [whole.path])
+        func md5s(_ u: URL) throws -> [String] {
+            try run(["-v", "error", "-i", u.path, "-map", "0:v:0", "-f", "framemd5", "-"]).split(separator: "\n")
+                .filter { $0.hasPrefix("0,") }.map { String($0.split(separator: ",").last!).trimmingCharacters(in: .whitespaces) }
+        }
+        return (try md5s(joined), try md5s(whole))
+    }
+
     @Test(.enabled(if: ff != nil)) func piecesGiveTheSameFramesAsOneRun() async throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -113,30 +142,60 @@ import Foundation
         // and which ones depends on where the run starts, unless the pieces are cut right).
         let raw = dir.appendingPathComponent("raw.mov")
         _ = try run(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=50:d=31.3", "-c:v", "libx264", "-g", "250", raw.path])
-        var s = AppSettings(); s.fps = 60; s.exportProfile = .share
-        let lossless = ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0"]
-        var pieces: [LivePieces.Piece] = []
-        let cuts = [0, 12, 24, 31.3]
-        for (i, (a, b)) in zip(cuts, cuts.dropFirst()).enumerated() {
-            let name = String(format: "%04d.mp4", i + 1)
-            try FileManager.default.createDirectory(at: LivePieces.dir(dir), withIntermediateDirectories: true)
-            try await LivePieces.run(LivePieces.args(raw: raw, start: a, end: b, s: s, out: LivePieces.dir(dir).appendingPathComponent(name), codec: lossless), gentle: false)
-            pieces.append(.init(file: name, start: a, end: b, frames: LivePieces.frames(a, b, fps: 60)))
-        }
-        let list = dir.appendingPathComponent("list.txt"), joined = dir.appendingPathComponent("joined.mp4")
-        try LivePieces.listFile(pieces, in: LivePieces.dir(dir)).write(to: list, atomically: true, encoding: .utf8)
-        try await LivePieces.run(LivePieces.joinArgs(list: list, out: joined), gentle: false)
-        let whole = dir.appendingPathComponent("whole.mp4")
-        _ = try run(["-i", raw.path, "-vf", "fps=60:start_time=0," + Processor.videoFilter(.share)!] + lossless + [whole.path])
-        func md5s(_ u: URL) throws -> [String] {
-            try run(["-v", "error", "-i", u.path, "-map", "0:v:0", "-f", "framemd5", "-"]).split(separator: "\n")
-                .filter { $0.hasPrefix("0,") }.map { String($0.split(separator: ",").last!).trimmingCharacters(in: .whitespaces) }
-        }
-        let a = try md5s(joined), b = try md5s(whole)
+        let (a, b) = try await comparePieces(raw: raw, cuts: [0, 12, 24, 31.3], fps: 60, in: dir)
         #expect(a.count == LivePieces.frames(0, 31.3, fps: 60), "1878 frames, none lost or doubled at the joins")
         #expect(a.count == b.count)
         let differing = zip(a, b).enumerated().filter { $0.element.0 != $0.element.1 }.map(\.offset)
         #expect(differing.isEmpty, "frames that differ from one run: \(differing.prefix(10))")
+    }
+
+    /// The capture writes no frames while the screen is still. A piece that starts in a still stretch must show the
+    /// frame still on screen, not the next one (review on #38).
+    @Test(.enabled(if: ff != nil)) func stillStretchesKeepTheFrameOnScreen() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // Frames only at 0-0.5 s, 6-6.5 s and from 11 s; keyframes every 2 s of time and no B-frames, as the
+        // capture writes them (AVVideoAllowFrameReorderingKey is off).
+        let raw = dir.appendingPathComponent("raw.mov")
+        _ = try run(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=60:d=20",
+                     "-vf", "select='lt(t,0.5)+between(t,6,6.5)+gte(t,11)'", "-fps_mode", "vfr",
+                     "-c:v", "libx264", "-bf", "0", "-force_key_frames", "expr:gte(t,n_forced*2)", raw.path])
+        let (a, b) = try await comparePieces(raw: raw, cuts: [0, 4, 8, 12, 20], fps: 60, in: dir)
+        #expect(a.count == LivePieces.frames(0, 20, fps: 60))
+        #expect(a.count == b.count)
+        let differing = zip(a, b).enumerated().filter { $0.element.0 != $0.element.1 }.map(\.offset)
+        #expect(differing.isEmpty, "frames that differ from one run: \(differing.prefix(10))")
+        #expect(a.count > 240 && a[240] == a[239], "4.0 s still shows the 0.48 s frame")
+    }
+
+    /// A piece that reads past what's written fails instead of freezing on its last frame (review on #38).
+    @Test(.enabled(if: ff != nil)) func shortReadIsNotAPiece() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let raw = dir.appendingPathComponent("raw.mov")
+        _ = try run(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=15", "-c:v", "libx264", raw.path])
+        var s = AppSettings(); s.fps = 30; s.exportProfile = .share
+        await #expect(throws: LivePieces.PieceError.self) {
+            _ = try await LivePieces.encode(raw: raw, recording: dir, index: 1, start: 0, end: 20, s: s, gentle: true)
+        }
+        #expect(!FileManager.default.fileExists(atPath: LivePieces.dir(dir).appendingPathComponent("0001.mp4").path))
+        let tail = try await LivePieces.encode(raw: raw, recording: dir, index: 1, start: 0, end: 15.2, s: s, gentle: false, tail: true)
+        #expect(tail.frames == 456, "the tail is padded to the end")
+        let left = try FileManager.default.contentsOfDirectory(atPath: LivePieces.dir(dir).path).filter { $0.contains(".partial.") }
+        #expect(left.isEmpty, "no partial files left: \(left)")
+    }
+
+    @Test(.enabled(if: ff != nil)) func cancelledBeforeStartRunsNothing() async throws {
+        let t = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await LivePieces.run(["-f", "lavfi", "-i", "testsrc2=d=30", "-f", "null", "-"], gentle: true)
+        }
+        await #expect(throws: CancellationError.self) { _ = try await t.value }
+    }
+
+    @Test func readsFramesFromProgress() {
+        #expect(LivePieces.framesWritten("frame=10\nfps=0\nprogress=continue\nframe=600\nprogress=end\n") == 600)
+        #expect(LivePieces.framesWritten("") == nil)
     }
 
     @Test(.enabled(if: ff != nil)) func finishedExportKeepsPictureAndSoundTogether() async throws {

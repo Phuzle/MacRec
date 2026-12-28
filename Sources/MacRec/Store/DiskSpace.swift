@@ -41,19 +41,25 @@ enum DiskSpace {
             var r = Reserve()
             if s.autoProcess {
                 if s.autoZoom { r.perRawByte += 1 }
-                // The media engine's files are several times x264's at the same quality (about 7× measured on Share),
-                // so they can come close to the raw size. Archive is always x265.
-                switch (s.exportProfile, s.hardwareEncode) {
-                case (.share, false): r.perRawByte += 0.35
-                case (.web, false): r.perRawByte += 0.5
-                case (.share, true): r.perRawByte += 0.7
-                case (.web, true): r.perRawByte += 1
-                case (.archive, _): r.perRawByte += 0.8
-                }
+                r.perRawByte += exportShare(s)
+                // Export while recording: the joined pieces (live/video.mp4) sit next to the export as it's written.
+                if LivePieces.notUsed(s) == nil { r.perRawByte += exportShare(s) }
                 if s.echoCancel { r.perSecond += 3 * 48_000 * 4 }
             }
             if s.transcribe { r.perSecond += 2 * 16_000 * 2 }
             return r
+        }
+
+        /// The export's size as a part of the raw, erring high. The media engine's files are several times x264's at
+        /// the same quality (about 7× measured on Share), so they can come close to the raw size. Archive is x265.
+        static func exportShare(_ s: AppSettings) -> Double {
+            switch (s.exportProfile, s.hardwareEncode) {
+            case (.share, false): return 0.35
+            case (.web, false): return 0.5
+            case (.share, true): return 0.7
+            case (.web, true): return 1
+            case (.archive, _): return 0.8
+            }
         }
     }
 

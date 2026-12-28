@@ -71,23 +71,35 @@ enum LivePieces {
 
     /// ffmpeg arguments for one piece: video only, the export's filter and encoder, keyframes every 2 s.
     /// `codec` overrides the encoder (tests use lossless x264 to compare frames).
+    ///
+    /// The raw file is variable frame rate: a still screen writes no frames. So the piece seeks to the keyframe at or
+    /// before `start - preroll` (not an accurate seek, which would drop the frame still on screen at the seek point)
+    /// and keeps the file's own timestamps (`-copyts`), so `fps` puts frames on the same k / fps grid as one run over
+    /// the whole file, and `trim` cuts that grid by frame number (the fps filter's time base is 1 / fps).
+    /// - pad: the tail, after the recording: the last frame is repeated up to `end` (the video may stop a little
+    ///   before the audio). Pieces made while recording aren't padded: a short read there is an error, not a freeze.
     static func args(raw: URL, start: Double, end: Double, s: AppSettings, out: URL, threads: Int? = nil,
-                     codec: [String]? = nil) -> [String] {
+                     codec: [String]? = nil, pad: Bool = false) -> [String] {
         let fps = s.fps
         let from = max(0, start - preroll)
-        let skip = Int((start * Double(fps)).rounded()) - Int((from * Double(fps)).rounded())
+        let first = Int((start * Double(fps)).rounded())
         let n = frames(start, end, fps: fps)
-        var vf = ["fps=\(fps):start_time=0", "trim=start_frame=\(skip):end_frame=\(skip + n)", "setpts=PTS-STARTPTS"]
+        var vf = ["fps=\(fps):start_time=0", "trim=start_pts=\(first):end_pts=\(first + n)", "setpts=PTS-STARTPTS"]
         vf.append(Processor.videoFilter(s.exportProfile) ?? "format=yuv420p")
-        vf.append("tpad=stop_mode=clone:stop=-1")   // a short read at the very end still gives n frames
+        if pad { vf.append("tpad=stop_mode=clone:stop=-1") }
         let enc = (codec ?? Processor.videoCodecArgs(s.exportProfile, hardware: s.hardwareEncode))
             .filter { $0 != "-movflags" && $0 != "+faststart" }
-        return ["-y", "-hide_banner", "-loglevel", "error", "-nostdin",
-                "-ss", fmt(from), "-t", fmt(end - from + 1), "-i", raw.path,
+        return ["-y", "-hide_banner", "-loglevel", "error", "-nostdin", "-nostats", "-progress", "pipe:1",
+                "-noaccurate_seek", "-ss", fmt(from), "-copyts", "-i", raw.path,
                 "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", vf.joined(separator: ","), "-frames:v", String(n)]
             + enc + ["-force_key_frames", "expr:gte(t,n_forced*\(Int(grid)))"]
             + (threads.map { ["-threads", String($0)] } ?? [])
             + ["-video_track_timescale", String(fps * 1000), out.path]
+    }
+
+    /// The frames ffmpeg wrote, from its `-progress` output (the last `frame=`).
+    static func framesWritten(_ progress: String) -> Int? {
+        progress.split(separator: "\n").last(where: { $0.hasPrefix("frame=") }).flatMap { Int($0.dropFirst(6)) }
     }
 
     /// ffmpeg arguments that join the pieces without encoding them again.
@@ -147,44 +159,78 @@ enum LivePieces {
     /// utility with half the cores). The capture runs at user-interactive, and the gate backs off on dropped frames.
     static let gentleQoS: QualityOfService = .utility
 
-    static func run(_ args: [String], gentle: Bool) async throws {
+    /// Returns what ffmpeg wrote to stdout (the `-progress` lines, when asked for).
+    @discardableResult
+    static func run(_ args: [String], gentle: Bool) async throws -> String {
         guard let ff = FFmpeg.path else { throw ProcessError.noFFmpeg }
+        try Task.checkCancellation()
         let p = Process()
         p.executableURL = URL(fileURLWithPath: ff)
         p.arguments = args
         if gentle { p.qualityOfService = gentleQoS }
-        let err = Pipe()
+        let err = Pipe(), out = Pipe()
         p.standardError = err
-        p.standardOutput = FileHandle.nullDevice
-        let buf = LockedBuffer()
+        p.standardOutput = out
+        let buf = LockedBuffer(), outBuf = LockedBuffer()
         err.fileHandleForReading.readabilityHandler = { buf.append($0.availableData) }
+        out.fileHandleForReading.readabilityHandler = { outBuf.append($0.availableData) }
+        // A cancel can land before ffmpeg starts: whichever of the two comes second stops it.
+        let gate = CancelGate()
         let status: Int32 = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Int32, Error>) in
                 p.terminationHandler = { c.resume(returning: $0.terminationStatus) }
-                do { try p.run() } catch { c.resume(throwing: error) }
+                do {
+                    try p.run()
+                    if gate.started() { p.terminate() }
+                } catch { c.resume(throwing: error) }
             }
         } onCancel: {
-            if p.isRunning { p.terminate() }
+            if gate.cancel() { p.terminate() }
         }
         err.fileHandleForReading.readabilityHandler = nil
+        out.fileHandleForReading.readabilityHandler = nil
+        outBuf.append(out.fileHandleForReading.readDataToEndOfFile())
         try Task.checkCancellation()
         guard status == 0 else {
             let log = String(decoding: buf.data, as: UTF8.self)
             throw ProcessError.failed("ffmpeg: " + (log.split(separator: "\n").last.map(String.init) ?? "exit \(status)"))
         }
+        return String(decoding: outBuf.data, as: UTF8.self)
+    }
+
+    /// Cancel before or after start: `started()` says whether a cancel already came, `cancel()` whether it started.
+    final class CancelGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var isStarted = false, isCancelled = false
+        func started() -> Bool { lock.withLock { isStarted = true; return isCancelled } }
+        func cancel() -> Bool { lock.withLock { isCancelled = true; return isStarted } }
+    }
+
+    enum PieceError: Error, LocalizedError {
+        case short(got: Int, want: Int)
+        var errorDescription: String? {
+            switch self { case .short(let g, let w): return "the raw file wasn't written that far yet (\(g) of \(w) frames)" }
+        }
     }
 
     /// Encodes one piece into `live/` and returns it (written to a partial file, renamed when done).
+    /// - tail: the last piece, after the recording (padded to `end`; see `args`).
     static func encode(raw: URL, recording: URL, index: Int, start: Double, end: Double, s: AppSettings,
-                       gentle: Bool) async throws -> Piece {
+                       gentle: Bool, tail: Bool = false) async throws -> Piece {
         let d = dir(recording)
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         let name = String(format: "%04d.mp4", index)
-        let part = d.appendingPathComponent("\(name).partial.mp4"), out = d.appendingPathComponent(name)
-        try? FileManager.default.removeItem(at: part)
+        // Its own partial file per run: a cancelled run still flushing can't delete or overwrite the next one's.
+        let part = d.appendingPathComponent("\(name).\(UUID().uuidString.prefix(8)).partial.mp4")
+        let out = d.appendingPathComponent(name)
         let threads = gentle ? max(1, ProcessInfo.processInfo.activeProcessorCount / 2) : nil
-        do { try await run(args(raw: raw, start: start, end: end, s: s, out: part, threads: threads), gentle: gentle) }
-        catch { try? FileManager.default.removeItem(at: part); throw error }
+        let want = frames(start, end, fps: s.fps)
+        do {
+            let progress = try await run(args(raw: raw, start: start, end: end, s: s, out: part, threads: threads, pad: tail),
+                                         gentle: gentle)
+            // Read short (the fragment holding `end` wasn't on disk yet): not a piece; it's made again later.
+            if let got = framesWritten(progress), got < want { throw PieceError.short(got: got, want: want) }
+        } catch { try? FileManager.default.removeItem(at: part); throw error }
         try? FileManager.default.removeItem(at: out)
         try FileManager.default.moveItem(at: part, to: out)
         return Piece(file: name, start: start, end: end, frames: frames(start, end, fps: s.fps))
@@ -198,7 +244,7 @@ enum LivePieces {
         while let r = nextRange(doneUntil: m.doneUntil, available: rec.duration, atEnd: true) {
             if r.end - r.start < 0.5 / Double(s.fps) { break }
             m.pieces.append(try await encode(raw: rec.rawURL, recording: rec.dir, index: m.pieces.count + 1,
-                                             start: r.start, end: r.end, s: s, gentle: false))
+                                             start: r.start, end: r.end, s: s, gentle: false, tail: true))
             try save(m, rec.dir)
             progress((m.doneUntil - from) / total * 0.9)
         }
@@ -206,6 +252,9 @@ enum LivePieces {
         let list = d.appendingPathComponent("list.txt"), out = d.appendingPathComponent("video.mp4")
         try listFile(m.pieces, in: d).write(to: list, atomically: true, encoding: .utf8)
         try await run(joinArgs(list: list, out: out), gentle: false)
+        // The pieces are in video.mp4 now: delete them before the export writes its own copy (disk space).
+        for p in m.pieces { try? FileManager.default.removeItem(at: d.appendingPathComponent(p.file)) }
+        try? FileManager.default.removeItem(at: list)
         progress(1)
         return out
     }

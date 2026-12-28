@@ -42,6 +42,7 @@ export function recorder(patch: Partial<RecorderState> = {}): RecorderState {
     elapsedText: "00:00",
     lastError: null,
     mic: { level: 0, warning: null },
+    storage: null,
     ...patch,
   }
 }

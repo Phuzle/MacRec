@@ -87,7 +87,7 @@ A recording with only one of the two always has one track.
 | **Web** | Up to 1440p, H.264, starts playing before it is fully loaded | Web pages and video sites |
 | **Archive** | Full resolution, HEVC 10-bit, high quality | Keeping an original |
 
-Profiles never make a video larger than it was recorded. Audio is AAC at 192 kbit/s in every profile. Set the default in [Settings › Export](settings.md#export), or choose a profile for one export on the recording's page in the library.
+Share and Web use x264, or the Mac's media engine with **Encode with the media engine** in [Settings › Export](settings.md#export) (less CPU, bigger files). Profiles never make a video larger than it was recorded. Audio is AAC at 192 kbit/s in every profile. Set the default in [Settings › Export](settings.md#export), or choose a profile for one export on the recording's page in the library.
 
 ## Trim
 

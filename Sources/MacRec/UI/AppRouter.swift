@@ -5,13 +5,14 @@ import AppKit
 @MainActor
 enum AppRouter {
     enum Page: Equatable {
-        case library, settings, welcome, recording(UUID)
+        case library, settings, welcome, recording(UUID), freeUpSpace
         var path: String {
             switch self {
             case .library: return "/"
             case .settings: return "/settings"
             case .welcome: return "/welcome"
             case .recording(let id): return "/recordings/\(id.apiID)"
+            case .freeUpSpace: return "/settings/storage?free=1"
             }
         }
     }

@@ -133,6 +133,17 @@ interface RecorderState {
   elapsedText: string;         // "04:07" or "1:04:07", same text as the menu bar and HUD
   lastError: string | null;
   mic: { level: number; warning: string | null };   // level 0...1
+  storage: Disk | null;        // room left for recording; null until the first reading
+}
+
+// Room left on the recordings folder's volume. While recording: at the recording's write rate, read every 5 s.
+// Otherwise: at a guess for a recording of the main display with the current settings, read every minute.
+interface Disk {
+  freeBytes: number;
+  reserveBytes: number;        // kept back to finish the recording (moov, export, transcript); at least 1 GB
+  level: "ok" | "low" | "veryLow" | "full";   // low: under 15 min or under 5 GB free; veryLow: under 5 min;
+                               // full: under 1 min or at the reserve. A recording stops and is saved; Record is refused.
+  minutesLeft: number | null;  // above the reserve, at that rate; null when the rate is unknown
 }
 
 type Permission = "granted" | "denied" | "unknown";
@@ -166,6 +177,7 @@ interface Settings {
   rnnoiseModelPath: string;      // "" = the bundled model when rnnoiseEnabled
   normalizeLoudness: boolean;
   trimSilence: boolean;
+  hardwareEncode: boolean;       // Share and Web with VideoToolbox (h264_videotoolbox) instead of x264; default false
   mixToSingleTrack: boolean;
   // Auto-zoom
   autoZoom: boolean;
@@ -212,11 +224,27 @@ interface Settings {
 }
 
 interface Storage {
-  local: { usedBytes: number; freeBytes: number; count: number };
-  drive: { usedBytes: number; limitBytes: number | null; appBytes: number; appCount: number } | null; // null when off
+  local: { usedBytes: number; freeBytes: number; count: number; disk: Disk | null };
+  drive: {
+    usedBytes: number; limitBytes: number | null; appBytes: number; appCount: number;
+    level: "ok" | "low" | "full";  // full: a typical recording (typicalBytes, the largest of the last ten) won't fit, or 98% used;
+                                   // low: room for fewer than three, or 90% used; always ok without a limit
+    typicalBytes: number;
+  } | null; // null when off
   s3: { usedBytes: number; count: number } | null;
   errors: Partial<Record<Destination, string>>;
 }
+
+// GET /api/storage/cleanup: what "Free up space" offers, biggest first.
+interface Cleanup {
+  uploaded: CleanupItem[];     // uploaded recordings with local files: those files can go (they play from the cloud)
+  raws: CleanupItem[];         // raw captures of recordings that have an export
+  driveCopies: CleanupItem[];  // Google Drive copies of recordings still on this Mac (never the only copy)
+  temp: { bytes: number; count: number };   // work files left by exports and transcripts that didn't finish
+  freedBytes: number | null;   // in the answer to POST: what was freed on this Mac
+  freedDriveBytes: number | null; // and in Google Drive (null when no Drive copy was picked)
+}
+interface CleanupItem { id: string; title: string; bytes: number; createdAt: string }
 
 interface About {
   apiVersion: 1;
@@ -234,7 +262,7 @@ interface About {
 | --- | --- | --- |
 | `GET /api/about` | | `About` |
 | `GET /api/state` | | `RecorderState` |
-| `POST /api/record/start` | `{ mode?: "display"\|"window"\|"region", displayId?: number, windowId?: number }` | `RecorderState`. `region` always opens the native region picker. |
+| `POST /api/record/start` | `{ mode?: "display"\|"window"\|"region", displayId?: number, windowId?: number }` | `RecorderState`. `region` always opens the native region picker. With `storage.level` `full`, it doesn't start and `lastError` says why. |
 | `POST /api/record/{stop,pause,resume,cancel}` | | `RecorderState` (`cancel` = cancel the countdown) |
 | `GET /api/sources` | | `Sources` |
 | `GET /api/permissions` | | `Permissions` |
@@ -250,6 +278,8 @@ interface About {
 | `POST /api/drive/disconnect` | | `Settings` |
 | `POST /api/test/{s3,drive}` | | `{ ok: boolean, message: string }` |
 | `GET /api/storage` | | `Storage` |
+| `GET /api/storage/cleanup` | | `Cleanup`. Recordings with a job running are left out. |
+| `POST /api/storage/cleanup` | `{ deleteLocal?: string[], deleteRaw?: string[], deleteDrive?: string[], temp?: boolean }` | `Cleanup` after the deletion, with `freedBytes` (and `freedDriveBytes`). `deleteLocal` deletes an uploaded recording's local files (it becomes cloud-only); `deleteRaw` deletes the raw capture of a recording with an export; `deleteDrive` deletes the Google Drive copy (and its caption files) of a recording still on this Mac, for good, not to Drive's trash; `temp` deletes the work files. An id in both `deleteLocal` and `deleteDrive` is a `400`; Drive copies are checked before anything is deleted. Each id is checked again: `400` if it isn't uploaded / has no export, or nothing was picked; `404` for an unknown id; `409 busy` while a job runs for it. Nothing is deleted unless asked. |
 | `POST /api/folders/recordings/choose` | | `{ path: string \| null }`; opens the native folder picker on the Mac (MacRec comes to the front), `null` if cancelled; the choice becomes `recordingsFolder` and a `settings` event follows a change. `400 bad_request` if the folder can't be used. |
 | `POST /api/folders/{recordings,support}/reveal` | | `{ ok: true }`; shows the folder in Finder |
 | `GET /api/library` | | `{ items: Recording[] }`, newest first |

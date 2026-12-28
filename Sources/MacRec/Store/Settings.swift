@@ -80,6 +80,7 @@ struct AppSettings: Codable, Equatable {
     var clickHighlight = true
     @DefaultFalse var liveCleanMic = false   // extra live-cleaned mic track in the raw recording
     @DefaultFalse var zoomOnlyBursts = false   // only zoom when several clicks happen close together
+    @DefaultFalse var hardwareEncode = false   // Share and Web with the media engine: far less CPU, much bigger files
     var exportProfile: ExportProfile = .share
     var rnnoiseModelPath = ""   // optional .rnnn model for ffmpeg arnndn; blank = the bundled sh.rnnn
     @DefaultFalse var rnnoiseEnabled = false   // "RNNoise (experimental)": arnndn can produce NaN audio, so off by default

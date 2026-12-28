@@ -295,8 +295,19 @@ struct Processor {
         }
     }
 
-    /// The profile's video encoder arguments, without the filter.
-    static func videoCodecArgs(_ p: ExportProfile) -> [String] {
+    /// The profile's video encoder arguments, without the filter. `hardware`: Share and Web with the media engine
+    /// (VideoToolbox) instead of x264. Measured on a 107 s Retina screen recording (M5): about a third of the CPU
+    /// time, no quicker (decoding the capture sets the pace), and about 7× the file size at the same VMAF (q 75 ≈
+    /// CRF 23/21). So it's an option, off by default. Archive stays x265.
+    static func videoCodecArgs(_ p: ExportProfile, hardware: Bool = false) -> [String] {
+        if hardware, p != .archive {
+            #if arch(arm64)
+            let quality = ["-q:v", "75"]
+            #else
+            let quality = ["-b:v", p == .share ? "8M" : "16M"]   // constant quality is Apple silicon only
+            #endif
+            return ["-c:v", "h264_videotoolbox"] + quality + ["-profile:v", "high", "-movflags", "+faststart"]
+        }
         switch p {
         case .share: return ["-c:v", "libx264", "-preset", "medium", "-crf", "23", "-tune", "stillimage", "-movflags", "+faststart"]
         case .web: return ["-c:v", "libx264", "-preset", "medium", "-crf", "21", "-movflags", "+faststart"]
@@ -304,8 +315,8 @@ struct Processor {
         }
     }
 
-    static func videoArgs(_ p: ExportProfile) -> [String] {
-        (videoFilter(p).map { ["-vf", $0] } ?? []) + videoCodecArgs(p)
+    static func videoArgs(_ p: ExportProfile, hardware: Bool = false) -> [String] {
+        (videoFilter(p).map { ["-vf", $0] } ?? []) + videoCodecArgs(p, hardware: hardware)
     }
 
     /// The export's ffmpeg arguments (without the -progress options) and the length of the output, for progress. Exposed for tests.
@@ -324,11 +335,11 @@ struct Processor {
                                                     video: videoSource == nil ? "[0:v:0]" : "[1:v:0]",
                                                     videoFilter: videoFilter(s.exportProfile), videoFPS: s.fps, segments: segs,
                                                     skipRnnoise: skipRnnoise, injectNaN: injectNaN) {
-            args += ["-filter_complex", g.graph] + g.maps.flatMap { ["-map", $0] } + videoCodecArgs(s.exportProfile)
+            args += ["-filter_complex", g.graph] + g.maps.flatMap { ["-map", $0] } + videoCodecArgs(s.exportProfile, hardware: s.hardwareEncode)
             if g.maps.count > 1 { args += audio + audioTrackMetadata(Array(g.maps.dropFirst())) }
             outDur = segs.reduce(0) { $0 + $1.length }
         } else {
-            args += videoArgs(s.exportProfile)
+            args += videoArgs(s.exportProfile, hardware: s.hardwareEncode)
             args += ["-map", videoSource == nil ? "0:v:0" : "1:v:0"]
             if let g = filterGraph(hasSystem: rec.hasSystem, hasMic: rec.hasMic, s: s, micInput: micLabel,
                                    skipRnnoise: skipRnnoise, injectNaN: injectNaN) {

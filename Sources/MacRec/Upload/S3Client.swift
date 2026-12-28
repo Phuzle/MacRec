@@ -14,8 +14,18 @@ struct S3Config {
 
 enum UploadError: LocalizedError {
     case config(String), http(Int, String), parse(String), cancelled
+    /// The Google Drive account has no room: `free` bytes left (nil: unknown), `need` for this upload (nil: unknown).
+    case driveFull(free: Int64?, need: Int64?)
     var errorDescription: String? {
         switch self {
+        case .driveFull(let free, let need):
+            let f = free.map { ByteCountFormatter.string(fromByteCount: max(0, $0), countStyle: .file) }
+            let n = need.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+            switch (f, n) {
+            case let (f?, n?): return "Google Drive is full: \(f) free, this recording needs \(n)."
+            case let (f?, nil): return "Google Drive is full: \(f) free."
+            default: return "Google Drive is full."
+            }
         case .config(let s): return s
         case .http(let c, let b): return "HTTP \(c): \(b.prefix(300))"
         case .parse(let s): return s

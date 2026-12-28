@@ -17,7 +17,8 @@ enum Backend {
         let live = p.name == "recording" || p.name == "paused"
         return RecorderStateDTO(phase: p.name, countdown: p.countdown, elapsed: (ctl.elapsed * 10).rounded() / 10,
                                 elapsedText: ctl.elapsedText, lastError: ctl.lastError,
-                                mic: .init(level: live ? Double(ctl.micLevel) : 0, warning: live ? ctl.micWarning : nil))
+                                mic: .init(level: live ? Double(ctl.micLevel) : 0, warning: live ? ctl.micWarning : nil),
+                                storage: DiskWatch.shared.reading.map(DiskDTO.init))
     }
 
     static func permissions() -> PermissionsDTO {
@@ -163,10 +164,74 @@ enum Backend {
             catch { errors["s3"] = error.localizedDescription }
         }
         if s.driveOn {
-            do { let u = try await StorageReport.drive(); drive = .init(usedBytes: u.usedBytes, limitBytes: u.limitBytes, appBytes: u.appBytes, appCount: u.appCount) }
+            do {
+                let u = try await StorageReport.drive()
+                let typical = DiskSpace.typicalUpload(lib.items.map(\.sizeBytes))
+                drive = .init(usedBytes: u.usedBytes, limitBytes: u.limitBytes, appBytes: u.appBytes, appCount: u.appCount,
+                              level: DiskSpace.cloudLevel(used: u.usedBytes, limit: u.limitBytes, typical: typical).rawValue,
+                              typicalBytes: typical)
+            }
             catch { errors["drive"] = error.localizedDescription }
         }
-        return StorageDTO(local: .init(usedBytes: l.usedBytes, freeBytes: l.freeBytes, count: l.count), drive: drive, s3: s3, errors: errors)
+        DiskWatch.shared.checkIdle()
+        return StorageDTO(local: .init(usedBytes: l.usedBytes, freeBytes: l.freeBytes, count: l.count, disk: DiskWatch.shared.reading.map(DiskDTO.init)),
+                          drive: drive, s3: s3, errors: errors)
+    }
+
+    // MARK: Free up space
+
+    static func cleanup() async -> CleanupDTO {
+        CleanupDTO(await cleanupOffer())
+    }
+
+    /// The offer, worked out off the main actor from a snapshot of the library and of what's busy.
+    static func cleanupOffer() async -> Cleanup.Offer {
+        let items = Library.shared.items
+        let busy = Set(items.map(\.id).filter(pipeline.isBusy))
+        return await Task.detached(priority: .userInitiated) { Cleanup.offer(items) { busy.contains($0) } }.value
+    }
+
+    struct CleanupBody: Decodable { var deleteLocal: [String]?; var deleteRaw: [String]?; var deleteDrive: [String]?; var temp: Bool? }
+
+    static func runCleanup(_ b: CleanupBody) async throws -> CleanupDTO {
+        func ids(_ v: [String]?, _ key: String) throws -> [UUID] {
+            try (v ?? []).map { s in
+                guard let id = UUID(uuidString: s) else { throw SettingsMapping.bad(key, "has an id that isn't a recording: \(s)") }
+                return id
+            }
+        }
+        let local = try ids(b.deleteLocal, "deleteLocal"), raw = try ids(b.deleteRaw, "deleteRaw"), drive = try ids(b.deleteDrive, "deleteDrive")
+        guard !local.isEmpty || !raw.isEmpty || !drive.isEmpty || b.temp == true else { throw APIError(.bad_request, "Nothing was picked to delete.", fix: nil) }
+        // Drive copies: checked before anything is deleted. Never with the local copy too: that could be the last one.
+        var driveBytes: [UUID: Int64] = [:]
+        for id in drive {
+            guard let r = lib.get(id) else { throw APIError.notFound }
+            if pipeline.isBusy(id) { throw APIError.busy("Something is still running for “\(r.title)”.") }
+            guard Cleanup.canDeleteDriveCopy(r) else { throw APIError(.bad_request, "“\(r.title)” has no Google Drive copy MacRec can delete, or it's the only copy.", fix: nil) }
+            if local.contains(id) { throw APIError(.bad_request, "Pick the local copy or the Drive copy of “\(r.title)”, not both.", fix: nil) }
+            driveBytes[id] = Cleanup.size(r.bestURL)
+        }
+        do {
+            let freed = try Cleanup.run(deleteLocal: local, deleteRaw: raw, temp: b.temp == true, lib: Library.shared, busy: pipeline.isBusy)
+            var freedDrive: Int64 = 0, failures: [String] = []
+            for id in drive {
+                do { try await pipeline.deleteCloudCopies(id, only: "drive"); freedDrive += driveBytes[id] ?? 0 }
+                catch { failures.append("\(lib.get(id)?.title ?? id.apiID): \(error.localizedDescription)") }
+            }
+            DiskWatch.shared.checkIdle()
+            if !failures.isEmpty {
+                throw APIError(.internal, "Some Drive copies couldn't be deleted: " + failures.joined(separator: " · "),
+                               fix: "Everything else picked was deleted. Try again, or delete them in Google Drive.")
+            }
+            return CleanupDTO(await cleanupOffer(), freed: freed,
+                              freedDrive: drive.isEmpty ? nil : freedDrive)
+        } catch let e as Cleanup.Failure {
+            switch e {
+            case .notFound: throw APIError.notFound
+            case .busy(let t): throw APIError.busy("Something is still running for “\(t)”.")
+            case .notAllowed(let m): throw APIError(.bad_request, m, fix: nil)
+            }
+        }
     }
 
     static func about(port: Int) async -> AboutDTO {

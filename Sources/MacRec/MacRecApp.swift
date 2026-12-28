@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { AppRouter.openLibrary() }
         }
         Task { await Library.shared.recoverOrphans() }
+        DiskWatch.shared.startIdleChecks()
         // First run: the welcome guide, in the browser.
         if SettingsStore.shared.s.onboarded != true { AppRouter.openWelcome() }
     }

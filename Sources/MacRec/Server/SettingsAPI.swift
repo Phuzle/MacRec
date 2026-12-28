@@ -77,6 +77,7 @@ struct SettingsDTO: Encodable, Sendable, Equatable {
     let rnnoiseModelPath: String
     let normalizeLoudness: Bool
     let trimSilence: Bool
+    let hardwareEncode: Bool
     let mixToSingleTrack: Bool
     // Auto-zoom
     let autoZoom: Bool
@@ -128,7 +129,7 @@ enum SettingsMapping {
             recordSystemAudio: s.recordSystemAudio, recordMic: s.recordMic, micDeviceId: s.micDeviceId,
             liveCleanMic: s.liveCleanMic, echoCancel: s.echoCancel, cleanAudio: s.cleanAudio,
             rnnoiseEnabled: s.rnnoiseEnabled, rnnoiseModelPath: s.rnnoiseModelPath,
-            normalizeLoudness: s.normalizeLoudness, trimSilence: s.trimSilence, mixToSingleTrack: s.mixToSingleTrack,
+            normalizeLoudness: s.normalizeLoudness, trimSilence: s.trimSilence, hardwareEncode: s.hardwareEncode, mixToSingleTrack: s.mixToSingleTrack,
             autoZoom: s.autoZoom, zoomLevel: s.zoomLevel, zoomOnlyBursts: s.zoomOnlyBursts,
             autoProcess: s.autoProcess, exportProfile: s.exportProfile.slug,
             uploadDrive: s.driveOn, uploadS3: s.s3On, autoUpload: s.autoUpload, afterUpload: s.afterUploadMode.slug,
@@ -146,7 +147,7 @@ enum SettingsMapping {
     static let keys: [String] = [
         "captureMode", "fps", "codec", "outputScale", "countdown", "showCursor", "clickHighlight", "cameraBubble",
         "recordSystemAudio", "recordMic", "micDeviceId", "liveCleanMic", "echoCancel", "cleanAudio", "rnnoiseEnabled",
-        "rnnoiseModelPath", "normalizeLoudness", "trimSilence", "mixToSingleTrack", "autoZoom", "zoomLevel", "zoomOnlyBursts",
+        "rnnoiseModelPath", "normalizeLoudness", "trimSilence", "hardwareEncode", "mixToSingleTrack", "autoZoom", "zoomLevel", "zoomOnlyBursts",
         "autoProcess", "exportProfile", "uploadDrive", "uploadS3", "autoUpload", "afterUpload", "confirmDelete",
         "copyLinkOnUpload", "copyLinkFrom", "s3Endpoint", "s3Region", "s3Bucket", "s3Prefix", "s3AccessKey", "s3PathStyle",
         "s3PublicBase", "s3PresignHours", "driveClientId", "driveFolderId", "driveShareAnyone", "shortcutRecord",
@@ -187,6 +188,7 @@ enum SettingsMapping {
                 s.rnnoiseModelPath = p
             case "normalizeLoudness": s.normalizeLoudness = try bool(v, k)
             case "trimSilence": s.trimSilence = try bool(v, k)
+            case "hardwareEncode": s.hardwareEncode = try bool(v, k)
             case "mixToSingleTrack": s.mixToSingleTrack = try bool(v, k)
             case "autoZoom": s.autoZoom = try bool(v, k)
             case "zoomLevel": s.zoomLevel = try double(v, k, 1.2...3)

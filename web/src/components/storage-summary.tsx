@@ -1,7 +1,10 @@
+import type * as React from "react"
 import { CloudIcon, HardDriveIcon } from "lucide-react"
 
 import type { Storage } from "@/lib/api"
+import { diskText, diskTone, freeUpSpace } from "@/lib/disk"
 import { bytes, plural } from "@/lib/format"
+import { Link } from "@/lib/router"
 import { cn } from "@/lib/utils"
 
 // StorageSummary is how much room recordings take: on this Mac, in Google
@@ -16,6 +19,8 @@ export function StorageSummary({
   if (!storage) return <div className={cn("h-14", className)} />
   const { local, drive, s3, errors } = storage
   const localTotal = local.usedBytes + local.freeBytes
+  const tone = diskTone(local.disk)
+  const said = local.disk ? diskText(local.disk) : null
   return (
     <div
       className={cn(
@@ -28,8 +33,20 @@ export function StorageSummary({
         icon={HardDriveIcon}
         title="This Mac"
         value={`${bytes(local.usedBytes)} in ${plural(local.count, "recording")}`}
-        detail={`${bytes(local.freeBytes)} free`}
+        detail={
+          tone ? (
+            <>
+              {bytes(local.freeBytes)} free{said ? ` · ${said}` : ""}.{" "}
+              <Link href={freeUpSpace} className="underline">
+                Free up space
+              </Link>
+            </>
+          ) : (
+            `${bytes(local.freeBytes)} free`
+          )
+        }
         fraction={localTotal > 0 ? local.usedBytes / localTotal : 0}
+        tone={tone}
       />
       {(drive || errors.drive) && (
         <Meter
@@ -43,12 +60,36 @@ export function StorageSummary({
           detail={
             errors.drive ??
             (drive &&
-              (drive.limitBytes
-                ? `account: ${bytes(drive.usedBytes)} of ${bytes(drive.limitBytes)}`
-                : `account: ${bytes(drive.usedBytes)}`))
+              (drive.limitBytes ? (
+                <>
+                  account: {bytes(drive.usedBytes)} of {bytes(drive.limitBytes)}
+                  {drive.level !== "ok" && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      {drive.level === "full"
+                        ? "full: the next recording won't fit"
+                        : "almost full"}
+                      .{" "}
+                      <Link href={freeUpSpace} className="underline">
+                        Free up space
+                      </Link>
+                    </>
+                  )}
+                </>
+              ) : (
+                `account: ${bytes(drive.usedBytes)}`
+              )))
           }
           fraction={
             drive?.limitBytes ? drive.usedBytes / drive.limitBytes : undefined
+          }
+          tone={
+            drive?.level === "full"
+              ? "bad"
+              : drive?.level === "low"
+                ? "warn"
+                : null
           }
           error={!!errors.drive}
         />
@@ -77,13 +118,15 @@ function Meter({
   detail,
   fraction,
   error,
+  tone,
 }: {
   icon: React.ComponentType<{ className?: string }>
   title: string
   value: string
-  detail?: string | null
+  detail?: React.ReactNode
   fraction?: number
   error?: boolean
+  tone?: "warn" | "bad" | null
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
@@ -104,9 +147,9 @@ function Meter({
           <div
             className={cn(
               "h-full rounded-full",
-              fraction > 0.9
+              tone === "bad" || (!tone && fraction > 0.9)
                 ? "bg-bad"
-                : fraction > 0.75
+                : tone === "warn" || fraction > 0.75
                   ? "bg-warn"
                   : "bg-primary"
             )}
@@ -118,7 +161,11 @@ function Meter({
         <div
           className={cn(
             "text-xs",
-            error ? "text-bad-text" : "text-muted-foreground"
+            error || tone === "bad"
+              ? "text-bad-text"
+              : tone === "warn"
+                ? "text-warn-text"
+                : "text-muted-foreground"
           )}
         >
           {detail}

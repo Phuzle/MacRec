@@ -52,6 +52,11 @@ enum Routes {
         api.post("drive/disconnect") { _, _ in APIJSON.response(try await Backend.disconnectDrive()) }
         api.post("test/:which") { _, ctx in APIJSON.response(try await Backend.test(try ctx.parameters.require("which"))) }
         api.get("storage") { _, _ in APIJSON.response(await Backend.storage()) }
+        api.get("storage/cleanup") { _, _ in APIJSON.response(await Backend.cleanup()) }
+        api.post("storage/cleanup") { req, ctx in
+            let b = try await req.json(Backend.CleanupBody.self, context: ctx)
+            return APIJSON.response(try await Backend.runCleanup(b))
+        }
 
         // Folders
         api.post("folders/recordings/choose") { _, _ in APIJSON.response(try await Backend.chooseRecordingsFolder()) }

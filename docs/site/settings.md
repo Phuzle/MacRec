@@ -81,6 +81,7 @@ See [Auto-zoom](processing.md#auto-zoom).
 | --- | --- | --- |
 | Export automatically | On | Export each recording right after you stop. Off leaves it for later. |
 | Default profile | Share | Share, Web or Archive. See [Export profiles](processing.md#export-profiles). |
+| Encode with the media engine | Off | Share and Web are encoded by the Mac's media engine instead of x264. It uses about a third of the CPU, but the files come out several times larger for the same quality, and on Apple silicon it isn't faster. Archive always uses x265. |
 
 ## Transcripts
 
@@ -136,7 +137,9 @@ Click a shortcut, then press the new keys. **Esc** keeps the old one. A shortcut
 | Recordings folder | `~/Movies/MacRec` | Where new recordings go. **Choose…** picks another folder. Recordings you already made stay where they are, and the library still finds them. |
 | Ask before deleting files after an upload | On | Ask before the **After every destination has it** choice deletes files |
 
-**Space used** shows how much room recordings take on this Mac and in each destination.
+**Space used** shows how much room recordings take on this Mac and in each destination. When the disk is low, it turns amber or red and says how long it would last for a recording. Google Drive turns amber when it's almost full and red when the next recording wouldn't fit.
+
+**Free up space** lists what can go, biggest first: the local copies of recordings that are already uploaded (they play from the cloud), the raw captures of recordings that have an export, the Google Drive copies of recordings that are still on this Mac (to make room in Drive), and work files left by exports or transcripts that didn't finish. The local copy and the Drive copy of the same recording can't both be picked. Tick what you want gone, then **Delete selected**. MacRec asks before it deletes anything. Without its raw capture, a recording can't be exported or transcribed again.
 
 ## About
 

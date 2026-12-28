@@ -28,6 +28,13 @@ enum EngineError: LocalizedError {
 /// ScreenCaptureKit → AVAssetWriter. Video, system audio and mic are written as separate tracks
 /// (mic and system never get mixed at record time, so each can be cleaned independently later).
 final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    /// The raw capture's video bitrate (bits a second) for a picture size: 0.05 bits a pixel for HEVC, 0.08 for H.264,
+    /// within 4–80 Mb/s. The low-disk guess before recording uses it too.
+    nonisolated static func videoBitrate(width: Int, height: Int, fps: Int, hevc: Bool) -> Int {
+        let bpp = hevc ? 0.05 : 0.08
+        return Int(max(4_000_000, min(80_000_000, Double(width * height) * Double(fps) * bpp)))
+    }
+
     private let q = DispatchQueue(label: "macrec.capture", qos: .userInteractive)
     private var stream: SCStream?
     private var writer: AVAssetWriter?
@@ -116,9 +123,7 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         try? FileManager.default.removeItem(at: url)
         let w = try AVAssetWriter(outputURL: url, fileType: .mov)
         w.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600) // crash-safe
-        let pixels = Double(px.width * px.height)
-        let bpp = s.codec == .hevc ? 0.05 : 0.08
-        let bitrate = Int(max(4_000_000, min(80_000_000, pixels * Double(s.fps) * bpp)))
+        let bitrate = Self.videoBitrate(width: Int(px.width), height: Int(px.height), fps: s.fps, hevc: s.codec == .hevc)
         let v = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: s.codec == .hevc ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: Int(px.width),

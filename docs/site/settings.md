@@ -80,6 +80,8 @@ See [Auto-zoom](processing.md#auto-zoom).
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Export automatically | On | Export each recording right after you stop. Off leaves it for later. |
+| Export while recording | On | Encode the video as you record, when the Mac has room for it, so the export after you stop takes seconds. See [Export while recording](processing.md#export-while-recording). |
+| Only on power | Off | Export while recording waits while the Mac runs on battery. |
 | Default profile | Share | Share, Web or Archive. See [Export profiles](processing.md#export-profiles). |
 | Encode with the media engine | Off | Share and Web are encoded by the Mac's media engine instead of x264. It uses about a third of the CPU, but the files come out several times larger for the same quality, and on Apple silicon it isn't faster. Archive always uses x265. |
 

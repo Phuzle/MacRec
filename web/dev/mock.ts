@@ -127,6 +127,7 @@ function idle(): RecorderState {
     lastError: null,
     mic: { level: 0, warning: null },
     storage: disk(),
+    liveExport: null,
   }
 }
 
@@ -459,7 +460,21 @@ function startRecording(mode: CaptureMode) {
     recTimer = setInterval(() => {
       if (state.recorder.phase !== "recording") return
       const elapsed = state.recorder.elapsed + 1
-      setRecorder({ elapsed, elapsedText: elapsedText(elapsed) })
+      // Export while recording: pieces up to 12 s behind, on 2 s steps.
+      const s = state.settings
+      const live =
+        s.liveExport && s.autoProcess && !s.autoZoom && !s.trimSilence
+      setRecorder({
+        elapsed,
+        elapsedText: elapsedText(elapsed),
+        liveExport: live
+          ? {
+              status: "upToDate",
+              text: "Exporting as you go",
+              doneSeconds: Math.max(0, Math.floor((elapsed - 12) / 2) * 2),
+            }
+          : null,
+      })
     }, 1000)
   }
   if (left <= 0) {

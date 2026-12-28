@@ -72,6 +72,19 @@ export function RecordingBar({
               ". MacRec stops and saves before it's full"}
           </span>
         )}
+      {(phase === "recording" || phase === "paused") &&
+        state.liveExport?.text && (
+          <span
+            className={cn(
+              "truncate text-xs max-lg:hidden",
+              state.liveExport.status === "waiting"
+                ? "text-warn-text"
+                : "text-muted-foreground"
+            )}
+          >
+            {state.liveExport.text}
+          </span>
+        )}
       {state.mic.warning && (
         <span className="truncate text-xs text-warn-text max-md:hidden">
           {state.mic.warning}

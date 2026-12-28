@@ -98,7 +98,28 @@ final class Pipeline: ObservableObject {
             let st = settings ?? store.s
             var zoomed: URL?
             let cursorURL = rec.dir.appendingPathComponent("cursor.json")
-            if st.autoZoom, FileManager.default.fileExists(atPath: cursorURL.path) {
+            let zooms = st.autoZoom && FileManager.default.fileExists(atPath: cursorURL.path)
+            // Export while recording: the video is mostly encoded already. Encode the rest and join it; on any
+            // trouble, the full export below.
+            var liveVideo: URL?
+            var liveLog = ""   // added to process.log after the export (which starts it afresh)
+            if let m = LivePieces.load(rec.dir) {
+                if let why = LivePieces.unusable(m, rec: rec, s: st, zooms: zooms) {
+                    liveLog = "--- not using the video exported while recording: \(why) ---\n"
+                } else {
+                    do {
+                        let t0 = Date()
+                        liveVideo = try await LivePieces.finish(rec: rec, manifest: m, s: st) { p in
+                            Task { @MainActor in Library.shared.setProgress(id, p * 0.4) }
+                        }
+                        liveLog = String(format: "--- video exported while recording: %.0f s of %.0f s were done; the rest took %.1f s ---\n",
+                                         m.doneUntil, rec.duration, Date().timeIntervalSince(t0))
+                    } catch {
+                        liveLog = "--- the video exported while recording couldn't be finished (\(error.localizedDescription)); exporting it all ---\n"
+                    }
+                }
+            }
+            if liveVideo == nil, zooms {
                 let out = rec.dir.appendingPathComponent("zoomed.mov")
                 if try await AutoZoom.render(raw: rec.rawURL, cursor: cursorURL, out: out, fps: st.fps, zoomLevel: st.zoomLevel,
                                              highlight: st.clickHighlight, burstsOnly: st.zoomOnlyBursts, progress: { p in
@@ -108,20 +129,23 @@ final class Pipeline: ObservableObject {
             defer { if let z = zoomed { try? FileManager.default.removeItem(at: z) } }
             var aec: (url: URL, note: String)?
             if st.echoCancel {
-                let zb = zoomed == nil ? 0.0 : 0.5
+                let zb = zoomed == nil ? (liveVideo == nil ? 0.0 : 0.4) : 0.5
                 aec = try await Processor.cancelEcho(rec: rec) { p in
                     Task { @MainActor in Library.shared.setProgress(id, zb + p * 0.15) }
                 }
             }
             defer { if let a = aec { try? FileManager.default.removeItem(at: a.url) } }
-            let base = (zoomed == nil ? 0.0 : 0.5) + (aec == nil ? 0 : 0.15)
-            let out = try await Processor.run(rec: rec, settings: st, videoSource: zoomed, micOverride: aec?.url, skipRnnoise: skipRnnoise) { p in
+            let base = (zoomed == nil ? (liveVideo == nil ? 0.0 : 0.4) : 0.5) + (aec == nil ? 0 : 0.15)
+            let out = try await Processor.run(rec: rec, settings: st, videoSource: liveVideo ?? zoomed, micOverride: aec?.url,
+                                              skipRnnoise: skipRnnoise, copyVideo: liveVideo != nil) { p in
                 Task { @MainActor in Library.shared.setProgress(id, base + p * (1 - base)) }
             }
+            if !liveLog.isEmpty { Processor.appendLog("\n" + liveLog, to: rec.logURL) }
             let echo = aec?.note ?? ((rec.hasSystem && rec.hasMic && st.echoCancel) ? "No speaker echo detected (headphones?) — mic left as is" : nil)
             let notes = [echo, out.rnnoiseSkipped ? Processor.rnnoiseSkippedNote : nil].compactMap { $0 }
             let note = notes.isEmpty ? nil : notes.joined(separator: " · ")
             lib.update(id) { $0.processedFile = out.file; $0.exportSegments = out.kept; $0.status = .processed; $0.progress = 1; $0.note = note }
+            LivePieces.remove(rec.dir)   // used, or not usable for any later export
             // A transcript made earlier: its captions move with the new export.
             if let r = lib.get(id), r.transcript?.status == .done {
                 TranscriptStore.writeSubtitleFiles(r)

@@ -66,6 +66,13 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     /// Whether this recording has a mic track (it can be switched or muted, not added, mid-recording).
     var hasMicTrack: Bool { wantsMic }
 
+    /// Frames the writer wasn't ready for (the Mac couldn't keep up), since the start. The live export backs off
+    /// when this grows.
+    private var dropped = 0
+    var droppedFrames: Int { q.sync { dropped } }
+    /// How much video the raw file holds so far, in its own time (pauses left out).
+    var writtenSeconds: Double { q.sync { lastVideoEnd.seconds } }
+
     /// Switches the microphone without stopping (nil: the system default input).
     func switchMicrophone(to id: String?) async throws {
         guard let st = stream, let cfg = config, wantsMic else { return }
@@ -252,7 +259,8 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                 w.startSession(atSourceTime: .zero)
                 sessionStarted = true
             }
-            guard let out = retimed(sb), let vIn, vIn.isReadyForMoreMediaData else { return }
+            guard let out = retimed(sb), let vIn else { return }
+            guard vIn.isReadyForMoreMediaData else { dropped += 1; return }
             if vIn.append(out) {
                 lastVideoEnd = CMTimeAdd(out.presentationTimeStamp, CMTime(value: 1, timescale: 30))
             }

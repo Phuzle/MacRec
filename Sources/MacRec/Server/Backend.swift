@@ -18,7 +18,20 @@ enum Backend {
         return RecorderStateDTO(phase: p.name, countdown: p.countdown, elapsed: (ctl.elapsed * 10).rounded() / 10,
                                 elapsedText: ctl.elapsedText, lastError: ctl.lastError,
                                 mic: .init(level: live ? Double(ctl.micLevel) : 0, warning: live ? ctl.micWarning : nil),
-                                storage: DiskWatch.shared.reading.map(DiskDTO.init))
+                                storage: DiskWatch.shared.reading.map(DiskDTO.init),
+                                liveExport: live ? liveExportDTO() : nil)
+    }
+
+    static func liveExportDTO() -> LiveExportDTO? {
+        let l = LiveExport.shared
+        let status: String
+        switch l.status {
+        case .off: return nil
+        case .working: status = "working"
+        case .waiting: status = "waiting"
+        case .upToDate: status = "upToDate"
+        }
+        return LiveExportDTO(status: status, text: l.statusText, doneSeconds: (l.doneSeconds * 10).rounded() / 10)
     }
 
     static func permissions() -> PermissionsDTO {

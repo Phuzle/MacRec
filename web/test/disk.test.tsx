@@ -53,6 +53,24 @@ describe("warnings", () => {
       "About 3 minutes of space left. MacRec stops and saves before it's full"
     )
   })
+  it("says when the export waits for the Mac", () => {
+    render(
+      <RecordingBar
+        state={recorder({
+          phase: "recording",
+          liveExport: {
+            status: "waiting",
+            text: "Export waiting (the Mac is busy)",
+            doneSeconds: 48,
+          },
+        })}
+        mic={0}
+      />
+    )
+    expect(
+      screen.getByText("Export waiting (the Mac is busy)")
+    ).toBeInTheDocument()
+  })
   it("says nothing when there's room", () => {
     render(
       <RecordingBar

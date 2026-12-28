@@ -89,6 +89,23 @@ A recording with only one of the two always has one track.
 
 Share and Web use x264, or the Mac's media engine with **Encode with the media engine** in [Settings › Export](settings.md#export) (less CPU, bigger files). Profiles never make a video larger than it was recorded. Audio is AAC at 192 kbit/s in every profile. Set the default in [Settings › Export](settings.md#export), or choose a profile for one export on the recording's page in the library.
 
+## Export while recording
+
+With **Export while recording** on (Settings › Export), MacRec encodes the video in pieces while you record, about 12 seconds behind. When you stop, only the last part is left to encode. The pieces are joined without encoding them again, and the sound is cleaned and mixed over the whole recording as usual. On a 107-second Retina recording, the export after stopping took 8.7 seconds instead of 20.
+
+It works only when the Mac has room for it. A piece waits while any of these is true, and MacRec tries again 10 seconds later:
+
+- the recording dropped frames (a piece being encoded then is stopped and done later)
+- the Mac is busy (over 60% of the processor), hot, or low on memory
+- Low Power Mode is on, or the Mac is on battery with **Only on power** on
+- disk space is low
+
+The HUD and the web UI say **Exporting as you go**, or **Export waiting** and why.
+
+MacRec exports the usual way, from the whole recording, when the pieces can't be used: when you changed the export settings while recording, a piece is missing, the recording was recovered after a crash, or it was trimmed. Exporting again later, with another profile or a trim, always starts from the raw capture. The pieces are deleted after the export.
+
+For now it isn't used with **Auto-zoom** or **Trim long silences** on, which both need the whole recording.
+
 ## Trim
 
 Trim a recording on its page in the [library](library.md#the-recording-page), then save it and export again. The trim applies to the export; `raw.mov` keeps everything.

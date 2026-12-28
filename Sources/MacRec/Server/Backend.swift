@@ -180,8 +180,15 @@ enum Backend {
 
     // MARK: Free up space
 
-    static func cleanup() -> CleanupDTO {
-        CleanupDTO(Cleanup.offer(Library.shared.items, busy: pipeline.isBusy))
+    static func cleanup() async -> CleanupDTO {
+        CleanupDTO(await cleanupOffer())
+    }
+
+    /// The offer, worked out off the main actor from a snapshot of the library and of what's busy.
+    static func cleanupOffer() async -> Cleanup.Offer {
+        let items = Library.shared.items
+        let busy = Set(items.map(\.id).filter(pipeline.isBusy))
+        return await Task.detached(priority: .userInitiated) { Cleanup.offer(items) { busy.contains($0) } }.value
     }
 
     struct CleanupBody: Decodable { var deleteLocal: [String]?; var deleteRaw: [String]?; var deleteDrive: [String]?; var temp: Bool? }
@@ -216,7 +223,7 @@ enum Backend {
                 throw APIError(.internal, "Some Drive copies couldn't be deleted: " + failures.joined(separator: " · "),
                                fix: "Everything else picked was deleted. Try again, or delete them in Google Drive.")
             }
-            return CleanupDTO(Cleanup.offer(Library.shared.items, busy: pipeline.isBusy), freed: freed,
+            return CleanupDTO(await cleanupOffer(), freed: freed,
                               freedDrive: drive.isEmpty ? nil : freedDrive)
         } catch let e as Cleanup.Failure {
             switch e {

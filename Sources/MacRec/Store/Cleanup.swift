@@ -1,7 +1,9 @@
 import Foundation
 
 /// "Free up space": what can go, biggest first, and deleting only what the user picked. Nothing here runs on its own.
-@MainActor
+/// The offer reads only files, so it runs off the main actor (a large library means many stats and folder walks).
+/// Deleting stays on the main actor: its checks (never the last copy, never while busy) and the library update
+/// must happen together, and it only touches what was picked.
 enum Cleanup {
     struct Item: Equatable, Sendable { var id: UUID; var title: String; var bytes: Int64; var createdAt: Date }
     struct Offer: Equatable, Sendable {
@@ -22,7 +24,7 @@ enum Cleanup {
         return fixed.contains(name) || name.contains(".partial.") || (name.hasPrefix("transcribe-") && name.hasSuffix(".wav"))
     }
 
-    nonisolated static func size(_ url: URL) -> Int64 {
+    static func size(_ url: URL) -> Int64 {
         (try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize).flatMap { $0 }.map(Int64.init) ?? 0
     }
 
@@ -65,6 +67,7 @@ enum Cleanup {
 
     /// Deletes what was picked and returns the bytes freed. Each pick is checked again: only uploaded recordings
     /// lose their local copy, only recordings with an export lose their raw capture.
+    @MainActor
     static func run(deleteLocal: [UUID], deleteRaw: [UUID], temp: Bool, lib: Library, busy: (UUID) -> Bool) throws -> Int64 {
         let fm = FileManager.default
         func rec(_ id: UUID) throws -> Recording {

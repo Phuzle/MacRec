@@ -146,7 +146,7 @@ final class RecorderController: ObservableObject {
         lastError = nil
         let s = store.s
         // Under the reserve (or under a minute at this display's rate) a recording couldn't be finished.
-        disk.checkIdle()
+        disk.checkIdle(notify: false)
         if let r = disk.reading, r.level == .full {
             lastError = Self.noRoomText(r); return
         }
@@ -322,7 +322,7 @@ final class RecorderController: ObservableObject {
             // Stopped for space: the export needs room too (the zoom render, the export). Without it, it waits.
             let skipExport = stoppedForSpace
                 && !disk.roomToExport(rawBytes: DiskSpace.folderBytes(rec.dir), seconds: r.duration)
-            if skipExport { rec.note = "Not exported: the disk is almost full. Free up space, then export it." }
+            if skipExport { rec.note = "Not exported: the disk is almost full. Free up space, then export it." + (store.s.transcribe ? " The transcript was skipped too." : "") }
             if stoppedForSpace {
                 disk.notify("Stopped: the disk is almost full", "Your recording is saved." + (skipExport ? " It wasn't exported, for lack of space." : ""))
             }

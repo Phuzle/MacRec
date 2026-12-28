@@ -26,7 +26,8 @@ describe("disk words", () => {
     expect(diskText(disk({ minutesLeft: 0, level: "full" }))).toBe(
       "Not enough space to record"
     )
-    expect(diskText(disk({ minutesLeft: null }))).toBeNull()
+    expect(diskText(disk({ minutesLeft: null }))).toBe("3 GB free")
+    expect(diskText(disk({ level: "ok", minutesLeft: null }))).toBeNull()
   })
   it("picks a tone by level", () => {
     expect(diskTone(disk({ level: "ok" }))).toBeNull()
@@ -133,6 +134,41 @@ describe("free up space", () => {
       deleteDrive: [],
       temp: false,
     })
+  })
+
+  it("reloads after a delete that partly failed, keeping picks still offered", async () => {
+    let calls = 0
+    setFetch(
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        calls++
+        if (init?.method === "POST")
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "internal",
+                message: "Some Drive copies couldn't be deleted",
+                fix: null,
+              },
+            }),
+            { status: 500 }
+          )
+        // After the POST, u1's local copy is gone from the offer.
+        return new Response(
+          JSON.stringify(calls > 2 ? offer({ uploaded: [] }) : offer())
+        )
+      }) as unknown as typeof fetch
+    )
+    const user = userEvent.setup()
+    render(<FreeUpSpace />)
+    await user.click(await screen.findByRole("checkbox", { name: "Standup" }))
+    await user.click(screen.getByRole("button", { name: "Delete selected" }))
+    await user.click(await screen.findByRole("button", { name: "Delete" }))
+    await waitFor(() => expect(calls).toBe(3))
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Delete selected" })
+      ).toBeDisabled()
+    )
   })
 
   it("never deletes the local copy and the Drive copy of one recording", async () => {

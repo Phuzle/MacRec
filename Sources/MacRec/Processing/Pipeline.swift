@@ -12,10 +12,11 @@ final class Pipeline: ObservableObject {
     func isBusy(_ id: UUID) -> Bool { tasks[id] != nil }
 
     /// Called right after a recording finishes.
-    /// - skipExport: the recording was stopped for disk space and the export wouldn't fit: leave it for later.
+    /// - skipExport: the recording was stopped for disk space and the export wouldn't fit: leave it, and the
+    ///   transcript (its wav files), for later. The upload still runs: it needs no local space.
     func afterRecording(_ id: UUID, skipExport: Bool = false) {
         var s = store.s
-        if skipExport { s.autoProcess = false; s.autoUpload = false }
+        if skipExport { s.autoProcess = false; s.transcribe = false }
         // A recording with no audio to transcribe is skipped quietly, not marked as failed.
         let hasAudio = lib.get(id).map { !Transcriber.tracks(hasSystem: $0.hasSystem, hasMic: $0.hasMic, which: s.transcribeTracks).isEmpty } ?? false
         let transcribe = s.transcribe && Transcriber.availability == .available && hasAudio

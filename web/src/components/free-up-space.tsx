@@ -25,10 +25,10 @@ import { useFetch } from "@/lib/use-fetch"
 // deleting.
 export function FreeUpSpace({ onFreed }: { onFreed?: () => void }) {
   const offer = useFetch(() => api.cleanup())
-  const [local, setLocal] = React.useState<Set<string>>(new Set())
-  const [raw, setRaw] = React.useState<Set<string>>(new Set())
-  const [drive, setDrive] = React.useState<Set<string>>(new Set())
-  const [temp, setTemp] = React.useState(false)
+  const [pickedLocal, setLocal] = React.useState<Set<string>>(new Set())
+  const [pickedRaw, setRaw] = React.useState<Set<string>>(new Set())
+  const [pickedDriveIds, setDrive] = React.useState<Set<string>>(new Set())
+  const [pickedTemp, setTemp] = React.useState(false)
   // The question, set when it opens, so it doesn't change as it fades out.
   const [asking, setAsking] = React.useState(false)
   const [question, setQuestion] = React.useState({ title: "", detail: "" })
@@ -39,6 +39,12 @@ export function FreeUpSpace({ onFreed }: { onFreed?: () => void }) {
   }, [focus, offer.data])
 
   const o = offer.data
+  // Only picks that are still offered count: after a delete (even one that
+  // partly failed) the reloaded offer may no longer list some of them.
+  const local = only(pickedLocal, o?.uploaded)
+  const raw = only(pickedRaw, o?.raws)
+  const drive = only(pickedDriveIds, o?.driveCopies)
+  const temp = pickedTemp && (o?.temp.count ?? 0) > 0
   const picked = o ? total(o, local, raw, temp) : 0
   const pickedDrive = o ? sum(o.driveCopies, drive) : 0
   const count = local.size + raw.size + drive.size + (temp ? 1 : 0)
@@ -83,9 +89,11 @@ export function FreeUpSpace({ onFreed }: { onFreed?: () => void }) {
       setRaw(new Set())
       setDrive(new Set())
       setTemp(false)
-      offer.reload()
-      onFreed?.()
     }
+    // Also after an error: some of it may have been deleted (a Drive copy
+    // can fail after the local deletes went through).
+    offer.reload()
+    onFreed?.()
   }
 
   return (
@@ -205,6 +213,12 @@ export function FreeUpSpace({ onFreed }: { onFreed?: () => void }) {
       </AlertDialog>
     </section>
   )
+}
+
+function only(ids: Set<string>, items: CleanupItem[] | undefined) {
+  if (!items) return ids
+  const offered = new Set(items.map((i) => i.id))
+  return new Set([...ids].filter((id) => offered.has(id)))
 }
 
 function sum(items: CleanupItem[], ids: Set<string>) {

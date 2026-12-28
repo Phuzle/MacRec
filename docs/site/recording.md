@@ -113,9 +113,9 @@ MacRec checks the free space every 5 seconds while you record, and keeps some ba
 
 | Space left | What happens |
 | --- | --- |
-| Under 15 minutes, or under 5 GB free | The HUD shows the time left in amber, and a notification says so. |
+| Under 15 minutes, or under 5 GB free | The HUD shows the time left in amber (or the free space, in the first seconds before MacRec knows the rate), and a notification says so. |
 | Under 5 minutes | The HUD counts down in red, and a second notification comes. The web UI says it too. |
-| Under 1 minute | MacRec stops and saves the recording, and tells you. If there isn't room to export it, it waits: free up space, then export it from the library. |
+| Under 1 minute | MacRec stops and saves the recording, and tells you. If there isn't room to export it, the export and the transcript wait: free up space, then export it from the library. An automatic upload still goes ahead. |
 
 Record doesn't start when there isn't room to finish a recording. When you aren't recording, MacRec tells you at most once a day when less than 5 GB are free. These warnings come even when **Notify when done** is off.
 

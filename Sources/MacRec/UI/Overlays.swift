@@ -342,7 +342,12 @@ struct HUDView: View {
         guard ctl.state == .recording || ctl.state == .paused, let r = disk.reading else { return nil }
         switch r.level {
         case .ok: return nil
-        case .low: return ("Space: ~\(max(1, Int(((r.secondsLeft ?? 0) / 60).rounded()))) min", .orange)
+        case .low:
+            // Under 5 GB but no rate yet (the first seconds, or right after a pause): say what's free instead.
+            guard let left = r.secondsLeft else {
+                return ("Space: \(ByteCountFormatter.string(fromByteCount: r.freeBytes, countStyle: .file)) free", .orange)
+            }
+            return ("Space: ~\(max(1, Int((left / 60).rounded()))) min", .orange)
         case .veryLow, .full:
             let s = Int(r.secondsLeft ?? 0)
             return ("Space: \(s / 60):\(String(format: "%02d", s % 60)) left", .red)

@@ -35,7 +35,6 @@ final class DiskWatch: ObservableObject {
     private var folder: URL?
     private var meter = DiskSpace.RateMeter()
     private var reserve = DiskSpace.Reserve()
-    private var started = Date()
     private var warned: DiskSpace.Level = .ok
     private var idleTimer: Timer?
     static let lastIdleWarningKey = "macrec.lowDiskWarnedAt"
@@ -46,7 +45,6 @@ final class DiskWatch: ObservableObject {
         self.folder = folder
         meter.reset()
         reserve = .forExport(settings)
-        started = now()
         warned = .ok
         _ = sample(recordedSeconds: 0)
     }
@@ -57,7 +55,8 @@ final class DiskWatch: ObservableObject {
     func sample(recordedSeconds: Double) -> DiskSpace.Reading? {
         guard let folder, let free = freeSpace() else { return nil }
         let written = self.written(folder)
-        meter.add(t: now().timeIntervalSince(started), bytes: written)
+        // Recorded time, not wall-clock: a pause writes nothing, and counting it would make the rate too low.
+        meter.add(t: recordedSeconds, bytes: written)
         let rate = meter.rate
         let r = DiskSpace.assess(free: free, reserve: reserve.bytes(rawBytes: written, seconds: recordedSeconds),
                                  bytesPerSecond: rate,
@@ -75,11 +74,12 @@ final class DiskWatch: ObservableObject {
     }
 
     /// Whether there's room for the export after a recording that was stopped for space: what it would need, by
-    /// the settings, against what's free.
+    /// the settings, against what's free. The reserve was kept back for exactly this, so it only has to still be
+    /// there, less the base (the moov and the file system's own needs) and plus a small margin.
     func roomToExport(rawBytes: Int64, seconds: Double) -> Bool {
         guard let free = freeSpace() else { return true }
         let need = reserve.bytes(rawBytes: rawBytes, seconds: seconds) - reserve.base
-        return free - DiskSpace.minimumReserve / 2 > need
+        return free - DiskSpace.exportMargin > need
     }
 
     func endRecording() {
@@ -99,11 +99,12 @@ final class DiskWatch: ObservableObject {
     }
 
     /// A reading for the next recording, and the once-a-day notification under 5 GB.
-    func checkIdle() {
+    /// - notify: false when a recording is about to start (it warns for itself, with the time left).
+    func checkIdle(notify sendNote: Bool = true) {
         guard folder == nil, let free = freeSpace() else { return }
         let r = DiskSpace.assess(free: free, reserve: DiskSpace.minimumReserve, bytesPerSecond: idleRate())
         reading = r
-        guard free < DiskSpace.lowFreeBytes else { return }
+        guard sendNote, free < DiskSpace.lowFreeBytes else { return }
         let d = Profile.defaults
         let last = d.object(forKey: Self.lastIdleWarningKey) as? Date ?? .distantPast
         guard now().timeIntervalSince(last) > 24 * 3600 else { return }

@@ -15,6 +15,8 @@ enum DiskSpace {
     static let stopSeconds: Double = 60
     static let lowFreeBytes: Int64 = 5_000_000_000
     static let minimumReserve: Int64 = 1_000_000_000
+    /// After a stop for space, the export runs when the reserve, less its base, is still free plus this much.
+    static let exportMargin: Int64 = 100_000_000
 
     /// Space kept back so the recording can be finished: the moov and the files the export and the transcript write
     /// next to it. It grows with the recording, so it's a model: a base, a part of every byte recorded, and a part
@@ -39,10 +41,14 @@ enum DiskSpace {
             var r = Reserve()
             if s.autoProcess {
                 if s.autoZoom { r.perRawByte += 1 }
-                switch s.exportProfile {
-                case .share: r.perRawByte += 0.35
-                case .web: r.perRawByte += 0.5
-                case .archive: r.perRawByte += 0.8
+                // The media engine's files are several times x264's at the same quality (about 7× measured on Share),
+                // so they can come close to the raw size. Archive is always x265.
+                switch (s.exportProfile, s.hardwareEncode) {
+                case (.share, false): r.perRawByte += 0.35
+                case (.web, false): r.perRawByte += 0.5
+                case (.share, true): r.perRawByte += 0.7
+                case (.web, true): r.perRawByte += 1
+                case (.archive, _): r.perRawByte += 0.8
                 }
                 if s.echoCancel { r.perSecond += 3 * 48_000 * 4 }
             }

@@ -100,11 +100,11 @@ import Foundation
         f.free = 2_000_000_000
         w.beginRecording(folder: URL(fileURLWithPath: "/nonexistent"), settings: s)
         // 1 MB a second, sampled every 5 s: 1 GB of headroom lasts 1000 s.
-        var levels: [DiskSpace.Level] = []
+        var levels: [DiskSpace.Level] = [], recorded = 0.0
         for _ in 0..<400 {
-            f.t = f.t.addingTimeInterval(5)
+            recorded += 5
             bytes += 5_000_000; f.free -= 5_000_000
-            guard let r = w.sample(recordedSeconds: 0) else { continue }
+            guard let r = w.sample(recordedSeconds: recorded) else { continue }
             levels.append(r.level)
             if r.level == .full { break }
         }
@@ -113,6 +113,26 @@ import Foundation
         #expect(levels.last == .full, "stops while ~1 min of space is left above the reserve")
         #expect((w.reading?.freeBytes ?? 0) > 1_000_000_000, "the reserve is still there")
         #expect(f.notes == ["Disk space is running low", "Disk almost full"], "one notification per level")
+    }
+
+    @Test func pauseDoesNotLowerTheRate() {
+        let f = Fake(), w = watch(f)
+        var bytes: Int64 = 0
+        w.written = { _ in bytes }
+        var s = AppSettings(); s.autoProcess = false; s.transcribe = false
+        f.free = 50_000_000_000
+        w.beginRecording(folder: URL(fileURLWithPath: "/nonexistent"), settings: s)
+        // 10 MB/s for 20 s, a 10-minute pause (wall clock moves, nothing is written), then 10 s more.
+        for i in 1...4 { bytes += 50_000_000; f.t = f.t.addingTimeInterval(5); w.sample(recordedSeconds: Double(i * 5)) }
+        f.t = f.t.addingTimeInterval(600)
+        for i in 5...6 { bytes += 50_000_000; f.t = f.t.addingTimeInterval(5); w.sample(recordedSeconds: Double(i * 5)) }
+        let rate = w.reading?.bytesPerSecond ?? 0
+        #expect(abs(rate - 10_000_000) < 100_000, "rate after a pause: \(rate)")
+    }
+
+    @Test func noRateYetIsNotAMinuteLeft() {
+        let r = DiskSpace.assess(free: 4_000_000_000, reserve: 1_000_000_000, bytesPerSecond: nil)
+        #expect(r.level == .low && r.secondsLeft == nil, "under 5 GB, no rate yet: low, time unknown")
     }
 
     @Test func idleWarningAtMostOnceADay() {
@@ -132,6 +152,9 @@ import Foundation
         f.free = 900_000_000
         w.checkIdle()
         #expect(w.reading?.level == .full, "under the 1 GB reserve: Record is disabled")
+        f.t = f.t.addingTimeInterval(25 * 3600)
+        w.checkIdle(notify: false)
+        #expect(f.notes.count == 2, "the check before a recording doesn't notify: the recording warns for itself")
     }
 
     @Test func roomToExportAfterAStop() throws {
@@ -143,6 +166,34 @@ import Foundation
         #expect(!w.roomToExport(rawBytes: 4_000_000_000, seconds: 600), "the zoom render alone needs 4 GB")
         f.free = 20_000_000_000
         #expect(w.roomToExport(rawBytes: 4_000_000_000, seconds: 600))
+    }
+
+    /// The stop fires with about a minute of writing left above the reserve: the reserve must then be enough.
+    @Test func exportRunsAfterAStopAtLowRates() throws {
+        let f = Fake(), w = watch(f), dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var s = AppSettings(); s.autoProcess = true; s.autoZoom = true; s.exportProfile = .share; s.echoCancel = false; s.transcribe = false
+        w.beginRecording(folder: dir, settings: s)
+        let raw: Int64 = 3_000_000_000, rate = 1_000_000.0   // 1 MB/s, 50 min recorded
+        let reserve = DiskSpace.Reserve.forExport(s).bytes(rawBytes: raw, seconds: 3000)
+        f.free = reserve + Int64(30 * (rate + rate * DiskSpace.Reserve.forExport(s).perRawByte))   // under the 60 s stop
+        #expect(w.roomToExport(rawBytes: raw, seconds: 3000), "the reserve was kept for this export")
+        f.free = reserve - 200_000_000
+        #expect(!w.roomToExport(rawBytes: raw, seconds: 3000), "less than the reserve kept back: leave it for later")
+    }
+
+    @Test func hardwareEncodingReservesMore() {
+        var s = AppSettings(); s.autoProcess = true; s.autoZoom = false; s.transcribe = false
+        for p in [ExportProfile.share, .web] {
+            s.exportProfile = p
+            s.hardwareEncode = false; let soft = DiskSpace.Reserve.forExport(s).perRawByte
+            s.hardwareEncode = true; let hard = DiskSpace.Reserve.forExport(s).perRawByte
+            #expect(hard > soft, "\(p)")
+        }
+        s.exportProfile = .archive
+        s.hardwareEncode = false; let a = DiskSpace.Reserve.forExport(s).perRawByte
+        s.hardwareEncode = true
+        #expect(DiskSpace.Reserve.forExport(s).perRawByte == a, "Archive is always x265")
     }
 }
 

@@ -37,7 +37,10 @@ final class EventBridge {
         // @Published fires before the new value is stored, so read it on the next turn of the main queue.
         Publishers.MergeMany(ctl.$state.map { _ in () }.eraseToAnyPublisher(),
                              ctl.$lastError.map { _ in () }.eraseToAnyPublisher(),
-                             ctl.$micWarning.map { _ in () }.eraseToAnyPublisher())
+                             ctl.$micWarning.map { _ in () }.eraseToAnyPublisher(),
+                             // The disk level decides whether Record is enabled: freeing space while idle must reach
+                             // the web UI. Level changes only; the minutes left tick with the state while recording.
+                             DiskWatch.shared.$reading.map { $0?.level }.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
             .receive(on: main)
             .sink { [weak self] in self?.stateChanged() }.store(in: &bag)
 

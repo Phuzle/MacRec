@@ -225,7 +225,12 @@ interface Settings {
 
 interface Storage {
   local: { usedBytes: number; freeBytes: number; count: number; disk: Disk | null };
-  drive: { usedBytes: number; limitBytes: number | null; appBytes: number; appCount: number } | null; // null when off
+  drive: {
+    usedBytes: number; limitBytes: number | null; appBytes: number; appCount: number;
+    level: "ok" | "low" | "full";  // full: a typical recording (typicalBytes, the largest of the last ten) won't fit, or 98% used;
+                                   // low: room for fewer than three, or 90% used; always ok without a limit
+    typicalBytes: number;
+  } | null; // null when off
   s3: { usedBytes: number; count: number } | null;
   errors: Partial<Record<Destination, string>>;
 }
@@ -234,8 +239,10 @@ interface Storage {
 interface Cleanup {
   uploaded: CleanupItem[];     // uploaded recordings with local files: those files can go (they play from the cloud)
   raws: CleanupItem[];         // raw captures of recordings that have an export
+  driveCopies: CleanupItem[];  // Google Drive copies of recordings still on this Mac (never the only copy)
   temp: { bytes: number; count: number };   // work files left by exports and transcripts that didn't finish
-  freedBytes: number | null;   // in the answer to POST: what was freed
+  freedBytes: number | null;   // in the answer to POST: what was freed on this Mac
+  freedDriveBytes: number | null; // and in Google Drive (null when no Drive copy was picked)
 }
 interface CleanupItem { id: string; title: string; bytes: number; createdAt: string }
 
@@ -272,7 +279,7 @@ interface About {
 | `POST /api/test/{s3,drive}` | | `{ ok: boolean, message: string }` |
 | `GET /api/storage` | | `Storage` |
 | `GET /api/storage/cleanup` | | `Cleanup`. Recordings with a job running are left out. |
-| `POST /api/storage/cleanup` | `{ deleteLocal?: string[], deleteRaw?: string[], temp?: boolean }` | `Cleanup` after the deletion, with `freedBytes`. `deleteLocal` deletes an uploaded recording's local files (it becomes cloud-only); `deleteRaw` deletes the raw capture of a recording with an export; `temp` deletes the work files. Each id is checked again: `400` if it isn't uploaded / has no export, or nothing was picked; `404` for an unknown id; `409 busy` while a job runs for it. Nothing is deleted unless asked. |
+| `POST /api/storage/cleanup` | `{ deleteLocal?: string[], deleteRaw?: string[], deleteDrive?: string[], temp?: boolean }` | `Cleanup` after the deletion, with `freedBytes` (and `freedDriveBytes`). `deleteLocal` deletes an uploaded recording's local files (it becomes cloud-only); `deleteRaw` deletes the raw capture of a recording with an export; `deleteDrive` deletes the Google Drive copy (and its caption files) of a recording still on this Mac, for good, not to Drive's trash; `temp` deletes the work files. An id in both `deleteLocal` and `deleteDrive` is a `400`; Drive copies are checked before anything is deleted. Each id is checked again: `400` if it isn't uploaded / has no export, or nothing was picked; `404` for an unknown id; `409 busy` while a job runs for it. Nothing is deleted unless asked. |
 | `POST /api/folders/recordings/choose` | | `{ path: string \| null }`; opens the native folder picker on the Mac (MacRec comes to the front), `null` if cancelled; the choice becomes `recordingsFolder` and a `settings` event follows a change. `400 bad_request` if the folder can't be used. |
 | `POST /api/folders/{recordings,support}/reveal` | | `{ ok: true }`; shows the folder in Finder |
 | `GET /api/library` | | `{ items: Recording[] }`, newest first |

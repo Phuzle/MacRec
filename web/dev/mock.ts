@@ -51,6 +51,9 @@ import {
   transcriptFor,
 } from "./fixtures"
 
+// The mock's Google Drive: MOCK_DRIVE=full or low shows those levels.
+const driveLevel = (Bun.env.MOCK_DRIVE ?? "ok") as "ok" | "low" | "full"
+
 // The mock's free disk space (see disk() below).
 const freeBytes = Number(Bun.env.MOCK_FREE_GB ?? 182.4) * 1e9
 
@@ -149,7 +152,10 @@ function disk(free = freeBytes): Disk {
   }
 }
 
-function cleanupOffer(freed: number | null = null): CleanupOffer {
+function cleanupOffer(
+  freed: number | null = null,
+  freedDrive: number | null = null
+): CleanupOffer {
   const item = (r: Recording, bytes: number) => ({
     id: r.id,
     title: r.title,
@@ -166,8 +172,13 @@ function cleanupOffer(freed: number | null = null): CleanupOffer {
       .filter((r) => r.hasFinal && r.hasRaw)
       .map((r) => item(r, Math.round(r.sizeBytes * 0.8)))
       .sort((a, b) => b.bytes - a.bytes),
+    driveCopies: idle
+      .filter((r) => r.links.drive && !r.cloudOnly)
+      .map((r) => item(r, r.sizeBytes))
+      .sort((a, b) => b.bytes - a.bytes),
     temp: { bytes: 412_000_000, count: state.tempCleared ? 0 : 3 },
     freedBytes: freed,
+    freedDriveBytes: freedDrive,
   }
 }
 
@@ -850,6 +861,8 @@ function storage(): Storage {
           limitBytes: 100_000_000_000,
           appBytes: 2_460_000_000,
           appCount: 14,
+          level: driveLevel,
+          typicalBytes: 1_480_000_000,
         }
       : null,
     s3: s.uploadS3 ? { usedBytes: 6_120_000_000, count: 37 } : null,
@@ -1213,9 +1226,15 @@ async function route(req: Request): Promise<Response> {
     const b = await body<{
       deleteLocal?: string[]
       deleteRaw?: string[]
+      deleteDrive?: string[]
       temp?: boolean
     }>(req)
-    if (!b.deleteLocal?.length && !b.deleteRaw?.length && !b.temp)
+    if (
+      !b.deleteLocal?.length &&
+      !b.deleteRaw?.length &&
+      !b.deleteDrive?.length &&
+      !b.temp
+    )
       throw new HttpError(400, "bad_request", "Nothing was picked to delete.")
     const offer = cleanupOffer()
     let freed = 0
@@ -1245,11 +1264,25 @@ async function route(req: Request): Promise<Response> {
       Object.assign(r, { hasRaw: false })
       broadcast("recording", r)
     }
+    let freedDrive = 0
+    for (const id of b.deleteDrive ?? []) {
+      const r = state.items.find((x) => x.id === id)
+      const o = offer.driveCopies.find((x) => x.id === id)
+      if (!r || !o || b.deleteLocal?.includes(id))
+        throw new HttpError(
+          400,
+          "bad_request",
+          "Pick the local copy or the Drive copy, not both."
+        )
+      freedDrive += o.bytes
+      delete r.links.drive
+      broadcast("recording", r)
+    }
     if (b.temp) {
       freed += offer.temp.bytes
       state.tempCleared = true
     }
-    return json(cleanupOffer(freed))
+    return json(cleanupOffer(freed, b.deleteDrive?.length ? freedDrive : null))
   }
   m = /^\/api\/folders\/(recordings|support)\/(reveal|choose)$/.exec(path)
   if (m && method === "POST") {

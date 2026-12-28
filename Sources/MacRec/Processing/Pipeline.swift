@@ -26,7 +26,7 @@ final class Pipeline: ObservableObject {
             // Before the upload, so the uploaded export carries the subtitles and the captions go up with it.
             if transcribe, !Task.isCancelled { await doTranscribe(id) }
             // Cancel stops the whole chain: no upload after a cancelled export or transcript.
-            if s.autoUpload, s.hasUploadTarget, !Task.isCancelled, lib.get(id)?.status != .failed { await doUpload(id) }
+            if s.autoUpload, s.hasUploadTarget, !Task.isCancelled, lib.get(id)?.status != .failed { await doUpload(id, automatic: true) }
         }
     }
 
@@ -178,7 +178,8 @@ final class Pipeline: ObservableObject {
         }
     }
 
-    private func doUpload(_ id: UUID, destinations: [UploadTarget]? = nil) async {
+    /// - automatic: right after a recording; a full Google Drive is then also a notification.
+    private func doUpload(_ id: UUID, destinations: [UploadTarget]? = nil, automatic: Bool = false) async {
         guard let rec = lib.get(id) else { return }
         let s = store.s
         let targets = destinations ?? s.targets
@@ -196,6 +197,11 @@ final class Pipeline: ObservableObject {
             if rec.status != .uploaded, links[tag] != nil, keys[tag] != nil { continue }
             do {
                 let up = try makeUploader(t)
+                // Drive has a quota: don't start an upload that can't fit.
+                if let d = up as? DriveClient {
+                    let need = ([rec.bestURL] + Self.captionFiles(rec)).reduce(Int64(0)) { $0 + Cleanup.size($1) }
+                    try await d.ensureRoom(need: need)
+                }
                 let name = Self.objectName(rec, prefix: t == .s3 ? s.s3Prefix : "")
                 let base = Double(i) / Double(targets.count), span = 1 / Double(targets.count)
                 let link = try await up.upload(file: rec.bestURL, name: name) { p in
@@ -217,6 +223,9 @@ final class Pipeline: ObservableObject {
                 for o in old { if let k = o.key, !kept.contains(k) { try? await (up as? RemoteStorage)?.delete(id: k) } }
             } catch {
                 failures.append("\(t == .s3 ? "S3" : "Drive"): \(error.localizedDescription)")
+                if automatic, case UploadError.driveFull = error {
+                    Notifier.post("Google Drive is full", "“\(rec.title)” wasn't uploaded to Drive. \(error.localizedDescription) It's still on this Mac.", always: true)
+                }
             }
         }
         let preferred = s.linkToCopy == .s3 ? "s3" : "drive"
@@ -313,28 +322,31 @@ final class Pipeline: ObservableObject {
 
     /// Deletes the uploaded copies without asking (the web UI asks) and keeps the files on this Mac.
     /// Copies that fail to delete stay in `links`, with `error` set, and this throws.
-    func deleteCloudCopies(_ id: UUID) async throws {
+    /// - only: just this destination ("drive", for Free up space); nil: every one.
+    func deleteCloudCopies(_ id: UUID, only: String? = nil) async throws {
         guard let rec = lib.get(id) else { throw CloudDeleteError.notFound }
         guard !isBusy(id) else { throw CloudDeleteError.busy }
-        guard !(rec.links ?? [:]).isEmpty else { throw CloudDeleteError.notUploaded }
+        guard !(rec.links ?? [:]).isEmpty, only.map({ rec.links?[$0] != nil }) ?? true else { throw CloudDeleteError.notUploaded }
         guard !rec.isCloudOnly else { throw CloudDeleteError.cloudOnly }
-        let t = Task { await doDeleteFromCloud(id, confirmed: true) }
+        let t = Task { await doDeleteFromCloud(id, confirmed: true, only: only) }
         tasks[id] = t
         await t.value
         tasks[id] = nil
-        if let left = lib.get(id), !(left.links ?? [:]).isEmpty {
+        if let left = lib.get(id), let l = left.links, only.map({ l[$0] != nil }) ?? !l.isEmpty {
             throw CloudDeleteError.failed(left.error ?? "Some cloud copies couldn't be deleted.")
         }
     }
 
-    private func doDeleteFromCloud(_ id: UUID, confirmed: Bool = false) async {
-        guard let rec = lib.get(id), let links = rec.links, !links.isEmpty else { return }
+    private func doDeleteFromCloud(_ id: UUID, confirmed: Bool = false, only: String? = nil) async {
+        guard let rec = lib.get(id), let all = rec.links, !all.isEmpty else { return }
+        let links = only.map { tag in all.filter { $0.key == tag } } ?? all
+        guard !links.isEmpty else { return }
         let names = links.keys.sorted().map { $0 == "s3" ? "S3" : "Google Drive" }.joined(separator: " and ")
         let cloudOnly = rec.localDeleted == true
         guard confirmed || confirmDeletion("Delete “\(rec.title)” from \(names)?",
                               cloudOnly ? "No copy exists on this Mac, so the recording will be gone for good." : "The copy on this Mac is not touched. Shared links will stop working.",
                               force: true) else { return }
-        var left = links, failures: [String] = []
+        var left = all, failures: [String] = []
         for tag in links.keys.sorted() {
             guard let rid = rec.remoteKeys?[tag] else {
                 failures.append("\(tag == "s3" ? "S3" : "Drive"): no stored id (uploaded by an older version); delete it by hand"); continue

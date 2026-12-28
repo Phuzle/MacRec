@@ -97,8 +97,10 @@ describe("free up space", () => {
         createdAt: "2026-12-02T10:00:00Z",
       },
     ],
+    driveCopies: [],
     temp: { bytes: 1e8, count: 2 },
     freedBytes: null,
+    freedDriveBytes: null,
     ...over,
   })
 
@@ -128,7 +130,77 @@ describe("free up space", () => {
     expect(posts[0]).toEqual({
       deleteLocal: ["u1"],
       deleteRaw: [],
+      deleteDrive: [],
       temp: false,
     })
+  })
+
+  it("never deletes the local copy and the Drive copy of one recording", async () => {
+    const posts: unknown[] = []
+    setFetch(
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "POST") posts.push(JSON.parse(String(init.body)))
+        return new Response(
+          JSON.stringify(
+            offer({
+              driveCopies: [
+                {
+                  id: "u1",
+                  title: "Standup",
+                  bytes: 1.5e9,
+                  createdAt: "2026-12-01T10:00:00Z",
+                },
+              ],
+              freedDriveBytes: 1.5e9,
+            })
+          )
+        )
+      }) as unknown as typeof fetch
+    )
+    const user = userEvent.setup()
+    render(<FreeUpSpace />)
+    await screen.findByText("Google Drive copies of recordings on this Mac")
+    const [localBox, driveBox] = screen.getAllByRole("checkbox", {
+      name: "Standup",
+    })
+    await user.click(driveBox)
+    expect(screen.getByText("1.5 GB in Google Drive")).toBeInTheDocument()
+    await user.click(localBox)
+    expect(driveBox).not.toBeChecked()
+    await user.click(driveBox)
+    expect(localBox).not.toBeChecked()
+    await user.click(screen.getByRole("button", { name: "Delete selected" }))
+    expect(
+      await screen.findByText("Delete 1.5 GB from Google Drive?")
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Delete" }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toMatchObject({ deleteLocal: [], deleteDrive: ["u1"] })
+  })
+
+  it("marks a full Google Drive", () => {
+    render(
+      <StorageSummary
+        storage={{
+          local: { usedBytes: 2e9, freeBytes: 300e9, count: 2, disk: null },
+          drive: {
+            usedBytes: 14.6e9,
+            limitBytes: 15e9,
+            appBytes: 3e9,
+            appCount: 4,
+            level: "full",
+            typicalBytes: 1e9,
+          },
+          s3: null,
+          errors: {},
+        }}
+      />
+    )
+    expect(
+      screen.getByText(/full: the next recording won't fit/)
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("link", { name: "Free up space" })
+    ).toBeInTheDocument()
   })
 })

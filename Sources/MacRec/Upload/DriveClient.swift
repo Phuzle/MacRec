@@ -88,7 +88,7 @@ final class DriveClient: Uploader, RemoteStorage, @unchecked Sendable {
         start.httpBody = try JSONSerialization.data(withJSONObject: meta)
         let (sd, sr) = try await session.data(for: start)
         guard let h = sr as? HTTPURLResponse, h.statusCode == 200, let loc = h.value(forHTTPHeaderField: "Location"), let sessURL = URL(string: loc)
-        else { throw UploadError.http((sr as? HTTPURLResponse)?.statusCode ?? 0, String(data: sd, encoding: .utf8) ?? "") }
+        else { throw Self.uploadError((sr as? HTTPURLResponse)?.statusCode ?? 0, sd) }
 
         let chunk = 16 * 256 * 1024 * 2   // 8 MiB, multiple of 256 KiB
         let fh = try FileHandle(forReadingFrom: file)
@@ -108,7 +108,7 @@ final class DriveClient: Uploader, RemoteStorage, @unchecked Sendable {
                 if code == 200 || code == 201 { result = try JSONSerialization.jsonObject(with: d) as? [String: Any]; done = true }
                 else if code == 308 { done = true }
                 else if code >= 500 { try await Task.sleep(nanoseconds: UInt64(attempt + 1) * 1_000_000_000) }
-                else { throw UploadError.http(code, String(data: d, encoding: .utf8) ?? "") }
+                else { throw Self.uploadError(code, d) }
             }
             offset += data.count
             progress(Double(offset) / Double(max(size, 1)))
@@ -160,6 +160,39 @@ extension DriveClient {
         guard code == 200 else { throw UploadError.http(code, String(data: d, encoding: .utf8) ?? "") }
         let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
         return (j?["user"] as? [String: Any])?["emailAddress"] as? String
+    }
+
+    /// A refused upload as an error: Drive's "storage quota exceeded" (it can run out part-way through) in words.
+    static func uploadError(_ code: Int, _ body: Data) -> UploadError {
+        let text = String(data: body, encoding: .utf8) ?? ""
+        if code == 403, text.contains("storageQuotaExceeded") || text.contains("quotaExceeded") && text.contains("storage") {
+            return .driveFull(free: nil, need: nil)
+        }
+        return .http(code, text)
+    }
+
+    /// Whether `need` bytes fit in the account: nil limit (unlimited) always fits.
+    static func fits(need: Int64, used: Int64, limit: Int64?) -> Bool {
+        guard let limit else { return true }
+        return limit - used >= need
+    }
+
+    /// The account's quota: bytes used and the limit (nil: unlimited).
+    func quota() async throws -> (used: Int64, limit: Int64?) {
+        var req = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/about?fields=storageQuota")!)
+        req.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization")
+        let (d, r) = try await session.data(for: req)
+        guard (r as! HTTPURLResponse).statusCode == 200 else { throw UploadError.http((r as! HTTPURLResponse).statusCode, String(data: d, encoding: .utf8) ?? "") }
+        let q = (try JSONSerialization.jsonObject(with: d) as? [String: Any])?["storageQuota"] as? [String: Any] ?? [:]
+        return (Int64(q["usage"] as? String ?? "") ?? 0, Int64(q["limit"] as? String ?? ""))
+    }
+
+    /// Before an upload: throws `driveFull` when `need` bytes won't fit. A quota that can't be read doesn't stop it.
+    func ensureRoom(need: Int64) async throws {
+        guard let q = try? await quota() else { return }
+        guard Self.fits(need: need, used: q.used, limit: q.limit) else {
+            throw UploadError.driveFull(free: q.limit.map { $0 - q.used }, need: need)
+        }
     }
 
     /// Account quota plus the size and count of the files MacRec created (drive.file scope only sees those).

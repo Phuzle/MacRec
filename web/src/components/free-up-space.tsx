@@ -20,13 +20,14 @@ import { useSearchParam } from "@/lib/router"
 import { useFetch } from "@/lib/use-fetch"
 
 // FreeUpSpace lists what can go to make room, biggest first: local copies of
-// uploaded recordings, raw captures that have an export, and leftover work
-// files. Nothing is picked until the user ticks it, and it asks before
+// uploaded recordings, raw captures that have an export, Google Drive copies
+// of recordings still on this Mac, and leftover work files. Nothing is picked until the user ticks it, and it asks before
 // deleting.
 export function FreeUpSpace({ onFreed }: { onFreed?: () => void }) {
   const offer = useFetch(() => api.cleanup())
   const [local, setLocal] = React.useState<Set<string>>(new Set())
   const [raw, setRaw] = React.useState<Set<string>>(new Set())
+  const [drive, setDrive] = React.useState<Set<string>>(new Set())
   const [temp, setTemp] = React.useState(false)
   // The question, set when it opens, so it doesn't change as it fades out.
   const [asking, setAsking] = React.useState(false)
@@ -39,7 +40,18 @@ export function FreeUpSpace({ onFreed }: { onFreed?: () => void }) {
 
   const o = offer.data
   const picked = o ? total(o, local, raw, temp) : 0
-  const count = local.size + raw.size + (temp ? 1 : 0)
+  const pickedDrive = o ? sum(o.driveCopies, drive) : 0
+  const count = local.size + raw.size + drive.size + (temp ? 1 : 0)
+  // The local copy and the Drive copy of one recording can't both go: it
+  // could be the last copy. Ticking one unticks the other.
+  const pickLocal = (s: Set<string>) => {
+    setLocal(s)
+    setDrive((d) => new Set([...d].filter((id) => !s.has(id))))
+  }
+  const pickDrive = (s: Set<string>) => {
+    setDrive(s)
+    setLocal((l) => new Set([...l].filter((id) => !s.has(id))))
+  }
 
   async function confirm() {
     setAsking(false)
@@ -48,16 +60,28 @@ export function FreeUpSpace({ onFreed }: { onFreed?: () => void }) {
         api.runCleanup({
           deleteLocal: [...local],
           deleteRaw: [...raw],
+          deleteDrive: [...drive],
           temp,
         }),
       {
-        success: (v) => `Freed ${bytes(v.freedBytes ?? 0)}`,
+        success: (v) =>
+          [
+            (v.freedBytes ?? 0) > 0 || !v.freedDriveBytes
+              ? `Freed ${bytes(v.freedBytes ?? 0)} on this Mac`
+              : null,
+            v.freedDriveBytes
+              ? `${bytes(v.freedDriveBytes)} in Google Drive`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" and "),
         error: "Could not free up space",
       }
     )
     if (v) {
       setLocal(new Set())
       setRaw(new Set())
+      setDrive(new Set())
       setTemp(false)
       offer.reload()
       onFreed?.()
@@ -84,7 +108,7 @@ export function FreeUpSpace({ onFreed }: { onFreed?: () => void }) {
             hint="They stay in the cloud and play from there."
             items={o.uploaded}
             picked={local}
-            onChange={setLocal}
+            onChange={pickLocal}
           />
           <Group
             title="Raw captures with an export"
@@ -93,6 +117,15 @@ export function FreeUpSpace({ onFreed }: { onFreed?: () => void }) {
             picked={raw}
             onChange={setRaw}
           />
+          {o.driveCopies.length > 0 && (
+            <Group
+              title="Google Drive copies of recordings on this Mac"
+              hint="Makes room in Google Drive. The recordings stay on this Mac; their Drive links stop working."
+              items={o.driveCopies}
+              picked={drive}
+              onChange={pickDrive}
+            />
+          )}
           <div className="flex flex-col gap-2">
             <h3 className="font-medium">Leftover work files</h3>
             {o.temp.count === 0 ? (
@@ -116,7 +149,13 @@ export function FreeUpSpace({ onFreed }: { onFreed?: () => void }) {
           <div className="flex items-center justify-end gap-3">
             {count > 0 && (
               <span className="text-muted-foreground">
-                {bytes(picked)} selected
+                {[
+                  (picked > 0 || pickedDrive === 0) &&
+                    `${bytes(picked)} selected`,
+                  pickedDrive > 0 && `${bytes(pickedDrive)} in Google Drive`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
             )}
             <Button
@@ -124,12 +163,17 @@ export function FreeUpSpace({ onFreed }: { onFreed?: () => void }) {
               disabled={count === 0}
               onClick={() => {
                 setQuestion({
-                  title: `Delete ${bytes(picked)} from this Mac?`,
+                  title:
+                    picked > 0 || pickedDrive === 0
+                      ? `Delete ${bytes(picked)} from this Mac${pickedDrive > 0 ? ` and ${bytes(pickedDrive)} from Google Drive` : ""}?`
+                      : `Delete ${bytes(pickedDrive)} from Google Drive?`,
                   detail: [
                     local.size > 0 &&
                       `The local copies of ${plural(local.size, "uploaded recording")} (they stay in the cloud).`,
                     raw.size > 0 &&
                       `The raw captures of ${plural(raw.size, "recording")} (their exports stay).`,
+                    drive.size > 0 &&
+                      `The Google Drive copies of ${plural(drive.size, "recording")} (they stay on this Mac).`,
                     temp && "Leftover work files.",
                     "This can't be undone.",
                   ]
@@ -163,14 +207,17 @@ export function FreeUpSpace({ onFreed }: { onFreed?: () => void }) {
   )
 }
 
+function sum(items: CleanupItem[], ids: Set<string>) {
+  return items.filter((i) => ids.has(i.id)).reduce((n, i) => n + i.bytes, 0)
+}
+
+// total is what the picks free on this Mac (Drive copies are counted apart).
 export function total(
   o: CleanupOffer,
   local: Set<string>,
   raw: Set<string>,
   temp: boolean
 ) {
-  const sum = (items: CleanupItem[], ids: Set<string>) =>
-    items.filter((i) => ids.has(i.id)).reduce((n, i) => n + i.bytes, 0)
   return sum(o.uploaded, local) + sum(o.raws, raw) + (temp ? o.temp.bytes : 0)
 }
 

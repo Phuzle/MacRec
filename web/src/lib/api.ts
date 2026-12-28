@@ -129,8 +129,10 @@ export interface CleanupItem {
 export interface CleanupOffer {
   uploaded: CleanupItem[]
   raws: CleanupItem[]
+  driveCopies: CleanupItem[]
   temp: { bytes: number; count: number }
   freedBytes: number | null
+  freedDriveBytes: number | null
 }
 
 export type Permission = "granted" | "denied" | "unknown"
@@ -230,6 +232,9 @@ export interface Storage {
     limitBytes: number | null
     appBytes: number
     appCount: number
+    // full: a typical recording (typicalBytes) no longer fits
+    level: "ok" | "low" | "full"
+    typicalBytes: number
   } | null
   s3: { usedBytes: number; count: number } | null
   errors: Partial<Record<Destination, string>>
@@ -423,6 +428,7 @@ export const api = {
   runCleanup: (body: {
     deleteLocal?: string[]
     deleteRaw?: string[]
+    deleteDrive?: string[]
     temp?: boolean
   }) => request<CleanupOffer>("POST", "/api/storage/cleanup", body),
   chooseFolder: () =>

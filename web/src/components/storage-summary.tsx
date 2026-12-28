@@ -60,12 +60,36 @@ export function StorageSummary({
           detail={
             errors.drive ??
             (drive &&
-              (drive.limitBytes
-                ? `account: ${bytes(drive.usedBytes)} of ${bytes(drive.limitBytes)}`
-                : `account: ${bytes(drive.usedBytes)}`))
+              (drive.limitBytes ? (
+                <>
+                  account: {bytes(drive.usedBytes)} of {bytes(drive.limitBytes)}
+                  {drive.level !== "ok" && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      {drive.level === "full"
+                        ? "full: the next recording won't fit"
+                        : "almost full"}
+                      .{" "}
+                      <Link href={freeUpSpace} className="underline">
+                        Free up space
+                      </Link>
+                    </>
+                  )}
+                </>
+              ) : (
+                `account: ${bytes(drive.usedBytes)}`
+              )))
           }
           fraction={
             drive?.limitBytes ? drive.usedBytes / drive.limitBytes : undefined
+          }
+          tone={
+            drive?.level === "full"
+              ? "bad"
+              : drive?.level === "low"
+                ? "warn"
+                : null
           }
           error={!!errors.drive}
         />

@@ -121,6 +121,19 @@ enum DiskSpace {
         return n
     }
 
+    /// How full a cloud account is: full when a typical recording (`typical` bytes) no longer fits or it's 98% used,
+    /// low at 90% or with room for fewer than three. No limit: ok.
+    static func cloudLevel(used: Int64, limit: Int64?, typical: Int64) -> Level {
+        guard let limit, limit > 0 else { return .ok }
+        let free = limit - used, share = Double(used) / Double(limit)
+        if free < typical || share >= 0.98 { return .full }
+        if free < typical * 3 || share >= 0.9 { return .low }
+        return .ok
+    }
+
+    /// The size of a typical upload: the largest of the last ten recordings, at least 100 MB.
+    static func typicalUpload(_ sizes: [Int64]) -> Int64 { max(100_000_000, sizes.prefix(10).max() ?? 0) }
+
     /// "About 14 minutes of space left", for the HUD and the notifications.
     static func timeLeftText(_ r: Reading) -> String {
         guard let m = r.secondsLeft.map({ Int(($0 / 60).rounded()) }) else {

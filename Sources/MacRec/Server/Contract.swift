@@ -126,18 +126,25 @@ struct CleanupDTO: Encodable, Sendable {
     struct Temp: Encodable, Sendable { let bytes: Int64; let count: Int }
     let uploaded: [Item]
     let raws: [Item]
+    let driveCopies: [Item]
     let temp: Temp
     @Null var freedBytes: Int64?
+    @Null var freedDriveBytes: Int64?
 
-    init(_ o: Cleanup.Offer, freed: Int64? = nil) {
+    init(_ o: Cleanup.Offer, freed: Int64? = nil, freedDrive: Int64? = nil) {
         func items(_ v: [Cleanup.Item]) -> [Item] { v.map { Item(id: $0.id.apiID, title: $0.title, bytes: $0.bytes, createdAt: $0.createdAt) } }
-        uploaded = items(o.uploaded); raws = items(o.raws); temp = Temp(bytes: o.tempBytes, count: o.tempCount); freedBytes = freed
+        uploaded = items(o.uploaded); raws = items(o.raws); driveCopies = items(o.driveCopies)
+        temp = Temp(bytes: o.tempBytes, count: o.tempCount); freedBytes = freed; freedDriveBytes = freedDrive
     }
 }
 
 struct StorageDTO: Encodable, Sendable {
     struct Local: Encodable, Sendable { let usedBytes: Int64; let freeBytes: Int64; let count: Int; @Null var disk: DiskDTO? }
-    struct Drive: Encodable, Sendable { let usedBytes: Int64; @Null var limitBytes: Int64?; let appBytes: Int64; let appCount: Int }
+    struct Drive: Encodable, Sendable {
+        let usedBytes: Int64; @Null var limitBytes: Int64?; let appBytes: Int64; let appCount: Int
+        var level = "ok"               // ok | low | full (a typical recording no longer fits)
+        var typicalBytes: Int64 = 0    // the size of a typical upload, as the level counts it
+    }
     struct S3: Encodable, Sendable { let usedBytes: Int64; let count: Int }
     let local: Local
     @Null var drive: Drive?

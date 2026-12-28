@@ -9,6 +9,8 @@ enum Cleanup {
         var uploaded: [Item]
         /// Raw captures of recordings that have an export: the export stays.
         var raws: [Item]
+        /// Recordings on this Mac that also have a Google Drive copy: the Drive copy can go to make room in Drive.
+        var driveCopies: [Item] = []
         /// Work files a finished or failed job left behind.
         var tempBytes: Int64
         var tempCount: Int
@@ -38,8 +40,16 @@ enum Cleanup {
         let raws = free.filter { $0.hasFinalFile && $0.hasRawFile }
             .map { Item(id: $0.id, title: $0.title, bytes: size($0.rawURL), createdAt: $0.createdAt) }
         let temp = free.flatMap(tempFiles)
+        let drive = free.filter { canDeleteDriveCopy($0) }
+            .map { Item(id: $0.id, title: $0.title, bytes: size($0.bestURL), createdAt: $0.createdAt) }
         return Offer(uploaded: uploaded.sorted { $0.bytes > $1.bytes }, raws: raws.sorted { $0.bytes > $1.bytes },
+                     driveCopies: drive.sorted { $0.bytes > $1.bytes },
                      tempBytes: temp.reduce(0) { $0 + DiskSpace.folderBytesOrFile($1) }, tempCount: temp.count)
+    }
+
+    /// Only a Drive copy of a recording that's still on this Mac, with the id to delete it by: never the last copy.
+    static func canDeleteDriveCopy(_ r: Recording) -> Bool {
+        r.links?["drive"] != nil && r.remoteKeys?["drive"] != nil && r.hasLocalFile && !r.isCloudOnly
     }
 
     enum Failure: Error, LocalizedError {

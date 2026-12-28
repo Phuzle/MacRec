@@ -198,3 +198,51 @@ import Foundation
         #expect(Processor.exportArgs(rec: r, s: s, output: "/tmp/o.mp4").args.contains("libx264"))
     }
 }
+
+@Suite struct DriveFullTests {
+    let gb: Int64 = 1_000_000_000
+
+    @Test func levelsForTheDriveAccount() {
+        #expect(DiskSpace.cloudLevel(used: 5 * gb, limit: 15 * gb, typical: gb) == .ok)
+        #expect(DiskSpace.cloudLevel(used: 13 * gb, limit: 15 * gb, typical: gb) == .low, "room for two more")
+        #expect(DiskSpace.cloudLevel(used: 14_500_000_000, limit: 15 * gb, typical: gb) == .full, "a typical recording won't fit")
+        #expect(DiskSpace.cloudLevel(used: 1_960 * gb, limit: 2_000 * gb, typical: gb) == .full, "98% used")
+        #expect(DiskSpace.cloudLevel(used: 1_850 * gb, limit: 2_000 * gb, typical: gb) == .low, "90% used")
+        #expect(DiskSpace.cloudLevel(used: 50 * gb, limit: nil, typical: gb) == .ok, "no limit")
+        #expect(DiskSpace.typicalUpload([]) == 100_000_000)
+        #expect(DiskSpace.typicalUpload([3 * gb, gb]) == 3 * gb)
+    }
+
+    @Test func checksRoomAndExplainsAFullDrive() {
+        #expect(DriveClient.fits(need: gb, used: 14 * gb, limit: 15 * gb))
+        #expect(!DriveClient.fits(need: 2 * gb, used: 14 * gb, limit: 15 * gb))
+        #expect(DriveClient.fits(need: 99 * gb, used: 0, limit: nil))
+        let quota = Data(#"{"error":{"code":403,"errors":[{"reason":"storageQuotaExceeded","message":"The user's Drive storage quota has been exceeded."}]}}"#.utf8)
+        if case .driveFull = DriveClient.uploadError(403, quota) {} else { Issue.record("403 storageQuotaExceeded is driveFull") }
+        if case .http(403, _) = DriveClient.uploadError(403, Data(#"{"error":{"errors":[{"reason":"forbidden"}]}}"#.utf8)) {} else { Issue.record("other 403s stay HTTP errors") }
+        #expect(UploadError.driveFull(free: 1_200_000_000, need: 3_400_000_000).localizedDescription == "Google Drive is full: 1.2 GB free, this recording needs 3.4 GB.")
+        #expect(UploadError.driveFull(free: nil, need: nil).localizedDescription == "Google Drive is full.")
+    }
+
+    @MainActor @Test func offersOnlyDriveCopiesOfRecordingsStillHere() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("macrec-drive-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        func make(_ folder: String, local: Bool, links: [String: String], keys: [String: String]) throws -> Recording {
+            let d = base.appendingPathComponent(folder)
+            try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            if local { try Data(count: 1000).write(to: d.appendingPathComponent("raw.mov")) }
+            var r = Recording(title: folder, folder: folder, rawFile: "raw.mov", duration: 5)
+            r.base = base.path; r.links = links; r.remoteKeys = keys; r.status = .uploaded
+            if !local { r.localDeleted = true }
+            return r
+        }
+        let here = try make("here", local: true, links: ["drive": "l"], keys: ["drive": "id1"])
+        let onlyDrive = try make("cloudonly", local: false, links: ["drive": "l"], keys: ["drive": "id2"])
+        let s3 = try make("s3", local: true, links: ["s3": "l"], keys: ["s3": "k"])
+        let old = try make("noid", local: true, links: ["drive": "l"], keys: [:])
+        #expect(Cleanup.canDeleteDriveCopy(here))
+        #expect(!Cleanup.canDeleteDriveCopy(onlyDrive), "never the last copy")
+        #expect(!Cleanup.canDeleteDriveCopy(s3) && !Cleanup.canDeleteDriveCopy(old))
+        #expect(Cleanup.offer([here, onlyDrive, s3, old], busy: { _ in false }).driveCopies.map(\.title) == ["here"])
+    }
+}

@@ -164,7 +164,13 @@ enum Backend {
             catch { errors["s3"] = error.localizedDescription }
         }
         if s.driveOn {
-            do { let u = try await StorageReport.drive(); drive = .init(usedBytes: u.usedBytes, limitBytes: u.limitBytes, appBytes: u.appBytes, appCount: u.appCount) }
+            do {
+                let u = try await StorageReport.drive()
+                let typical = DiskSpace.typicalUpload(lib.items.map(\.sizeBytes))
+                drive = .init(usedBytes: u.usedBytes, limitBytes: u.limitBytes, appBytes: u.appBytes, appCount: u.appCount,
+                              level: DiskSpace.cloudLevel(used: u.usedBytes, limit: u.limitBytes, typical: typical).rawValue,
+                              typicalBytes: typical)
+            }
             catch { errors["drive"] = error.localizedDescription }
         }
         DiskWatch.shared.checkIdle()
@@ -178,21 +184,40 @@ enum Backend {
         CleanupDTO(Cleanup.offer(Library.shared.items, busy: pipeline.isBusy))
     }
 
-    struct CleanupBody: Decodable { var deleteLocal: [String]?; var deleteRaw: [String]?; var temp: Bool? }
+    struct CleanupBody: Decodable { var deleteLocal: [String]?; var deleteRaw: [String]?; var deleteDrive: [String]?; var temp: Bool? }
 
-    static func runCleanup(_ b: CleanupBody) throws -> CleanupDTO {
+    static func runCleanup(_ b: CleanupBody) async throws -> CleanupDTO {
         func ids(_ v: [String]?, _ key: String) throws -> [UUID] {
             try (v ?? []).map { s in
                 guard let id = UUID(uuidString: s) else { throw SettingsMapping.bad(key, "has an id that isn't a recording: \(s)") }
                 return id
             }
         }
-        let local = try ids(b.deleteLocal, "deleteLocal"), raw = try ids(b.deleteRaw, "deleteRaw")
-        guard !local.isEmpty || !raw.isEmpty || b.temp == true else { throw APIError(.bad_request, "Nothing was picked to delete.", fix: nil) }
+        let local = try ids(b.deleteLocal, "deleteLocal"), raw = try ids(b.deleteRaw, "deleteRaw"), drive = try ids(b.deleteDrive, "deleteDrive")
+        guard !local.isEmpty || !raw.isEmpty || !drive.isEmpty || b.temp == true else { throw APIError(.bad_request, "Nothing was picked to delete.", fix: nil) }
+        // Drive copies: checked before anything is deleted. Never with the local copy too: that could be the last one.
+        var driveBytes: [UUID: Int64] = [:]
+        for id in drive {
+            guard let r = lib.get(id) else { throw APIError.notFound }
+            if pipeline.isBusy(id) { throw APIError.busy("Something is still running for “\(r.title)”.") }
+            guard Cleanup.canDeleteDriveCopy(r) else { throw APIError(.bad_request, "“\(r.title)” has no Google Drive copy MacRec can delete, or it's the only copy.", fix: nil) }
+            if local.contains(id) { throw APIError(.bad_request, "Pick the local copy or the Drive copy of “\(r.title)”, not both.", fix: nil) }
+            driveBytes[id] = Cleanup.size(r.bestURL)
+        }
         do {
             let freed = try Cleanup.run(deleteLocal: local, deleteRaw: raw, temp: b.temp == true, lib: Library.shared, busy: pipeline.isBusy)
+            var freedDrive: Int64 = 0, failures: [String] = []
+            for id in drive {
+                do { try await pipeline.deleteCloudCopies(id, only: "drive"); freedDrive += driveBytes[id] ?? 0 }
+                catch { failures.append("\(lib.get(id)?.title ?? id.apiID): \(error.localizedDescription)") }
+            }
             DiskWatch.shared.checkIdle()
-            return CleanupDTO(Cleanup.offer(Library.shared.items, busy: pipeline.isBusy), freed: freed)
+            if !failures.isEmpty {
+                throw APIError(.internal, "Some Drive copies couldn't be deleted: " + failures.joined(separator: " · "),
+                               fix: "Everything else picked was deleted. Try again, or delete them in Google Drive.")
+            }
+            return CleanupDTO(Cleanup.offer(Library.shared.items, busy: pipeline.isBusy), freed: freed,
+                              freedDrive: drive.isEmpty ? nil : freedDrive)
         } catch let e as Cleanup.Failure {
             switch e {
             case .notFound: throw APIError.notFound

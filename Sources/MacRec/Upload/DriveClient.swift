@@ -39,7 +39,8 @@ final class DriveClient: Uploader, RemoteStorage, @unchecked Sendable {
             .init(name: "code_challenge", value: challenge), .init(name: "code_challenge_method", value: "S256"),
             .init(name: "access_type", value: "offline"), .init(name: "prompt", value: "consent"),
         ]
-        await MainActor.run { _ = NSWorkspace.shared.open(c.url!) }
+        let authURL = c.url!
+        await MainActor.run { _ = NSWorkspace.shared.open(authURL) }
         let code = try await server.waitForCode()
         var req = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
         req.httpMethod = "POST"
@@ -234,12 +235,12 @@ final class LoopbackServer: @unchecked Sendable {
         listener = l
         l.newConnectionHandler = { [weak self] c in self?.handle(c) }
         return try await withCheckedThrowingContinuation { (c: CheckedContinuation<UInt16, Error>) in
-            var resumed = false
+            // State updates arrive on a concurrent queue: resume exactly once.
+            let once = StopOnce()
             l.stateUpdateHandler = { st in
-                guard !resumed else { return }
                 switch st {
-                case .ready: resumed = true; c.resume(returning: l.port!.rawValue)
-                case .failed(let e): resumed = true; c.resume(throwing: e)
+                case .ready: if once.first() { c.resume(returning: l.port!.rawValue) }
+                case .failed(let e): if once.first() { c.resume(throwing: e) }
                 default: break
                 }
             }

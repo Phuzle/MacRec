@@ -304,7 +304,6 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     var onMicLevel: (@Sendable (Float) -> Void)?
 
     private static func peak(_ sb: CMSampleBuffer) -> Float? {
-        var abl = AudioBufferList()
         var block: CMBlockBuffer?
         var size = 0
         guard CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sb, bufferListSizeNeededOut: &size, bufferListOut: nil, bufferListSize: 0,
@@ -314,7 +313,6 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         guard CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sb, bufferListSizeNeededOut: nil, bufferListOut: list, bufferListSize: size,
                 blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
                 blockBufferOut: &block) == noErr else { return nil }
-        _ = abl
         var pk: Float = 0
         for b in UnsafeMutableAudioBufferListPointer(list) {
             guard let d = b.mData else { continue }

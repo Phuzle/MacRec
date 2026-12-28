@@ -4,8 +4,8 @@ import AppKit
 @MainActor
 enum WebUI {
     /// A sign-in link for `path` (a one-time token, valid 60 s), once the server is listening.
-    static func signInURL(port: Int, path: String = "/", access: AccessControl = WebServer.shared.access) -> URL? {
-        let token = access.makeToken()
+    static func signInURL(port: Int, path: String = "/", access: AccessControl? = nil) -> URL? {
+        let token = (access ?? WebServer.shared.access).makeToken()
         var c = URLComponents()
         c.scheme = "http"; c.host = "127.0.0.1"; c.port = port; c.path = "/auth"
         c.queryItems = [URLQueryItem(name: "t", value: token), URLQueryItem(name: "next", value: AccessControl.safeNext(path))]

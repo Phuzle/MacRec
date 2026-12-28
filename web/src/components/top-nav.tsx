@@ -83,7 +83,7 @@ export function TopNav({ route }: { route: Route }) {
           : null
   const idle = !isLive(recorder)
   return (
-    <header className="sticky top-3 z-30 flex flex-wrap items-center gap-2 rounded-2xl py-1.5 pr-1.5 pl-2.5 glass">
+    <header className="sticky top-3 z-30 flex flex-wrap items-center gap-2 rounded-2xl py-1.5 pr-1.5 pl-2.5 glass-bar">
       <Link
         href="/"
         className="mr-1 flex items-center gap-2 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -93,7 +93,10 @@ export function TopNav({ route }: { route: Route }) {
           MacRec
         </span>
       </Link>
-      <nav aria-label="Sections" className="flex gap-0.5 rounded-xl p-0.5 well">
+      <nav
+        aria-label="Sections"
+        className="flex gap-0.5 rounded-full p-0.5 well"
+      >
         {items.map((it) => {
           const on = current === it.id
           return (
@@ -102,7 +105,7 @@ export function TopNav({ route }: { route: Route }) {
               href={it.href}
               aria-current={on ? "page" : undefined}
               className={cn(
-                "flex h-7 items-center gap-1.5 rounded-[10px] px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex h-7 items-center gap-1.5 rounded-full px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 on
                   ? "bg-card text-foreground shadow-sm dark:bg-white/10 dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.1),0_1px_3px_rgb(0_0_0/0.6)]"
                   : "text-muted-foreground hover:text-foreground"

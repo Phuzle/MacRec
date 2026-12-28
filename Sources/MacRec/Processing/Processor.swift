@@ -113,19 +113,21 @@ struct Processor {
         // All-NaN samples inside the chain crash ffmpeg, so the debug injection goes last, where the encoder reports it as arnndn's did.
         let nan = injectNaN && !skipRnnoise && hasMic && rnnoiseModel(s) != nil ? ",aeval=exprs=0/0:c=same" : ""
         let norm = s.normalizeLoudness ? ",loudnorm=I=-16:TP=-1.5:LRA=11" : ""
+        // Back to 48 kHz: loudnorm works (and outputs) at 192 kHz, which AAC would otherwise keep as 96 kHz.
+        let outFormat = "aformat=sample_rates=48000:channel_layouts=stereo"
         if let m = mic, let y = sys, !s.mixToSingleTrack {
             // "Mix into one track" off: two tracks, the cleaned voice first, then the system audio, each normalized on its own.
-            chains.append("\(m)anull\(norm),aformat=channel_layouts=stereo\(nan)[aout]")
-            chains.append("\(y)anull\(norm),aformat=channel_layouts=stereo[asys]")
+            chains.append("\(m)anull\(norm),\(outFormat)\(nan)[aout]")
+            chains.append("\(y)anull\(norm),\(outFormat)[asys]")
             maps += ["[aout]", "[asys]"]
         } else if let m = mic, let y = sys {
             // Duck system audio under the voice so speech stays intelligible.
             chains.append("\(m)asplit=2[micA][micB]")
             chains.append("\(y)[micA]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=300[sysd]")
-            chains.append("[micB][sysd]amix=inputs=2:normalize=0:duration=longest\(norm),aformat=channel_layouts=stereo\(nan)[aout]")
+            chains.append("[micB][sysd]amix=inputs=2:normalize=0:duration=longest\(norm),\(outFormat)\(nan)[aout]")
             maps.append("[aout]")
         } else if let only = mic ?? sys {
-            chains.append("\(only)anull\(norm),aformat=channel_layouts=stereo\(nan)[aout]")
+            chains.append("\(only)anull\(norm),\(outFormat)\(nan)[aout]")
             maps.append("[aout]")
         }
         return (chains.joined(separator: ";"), maps)
@@ -394,6 +396,9 @@ struct Processor {
 
     private struct FFmpegFailure: Error { let log: String; let short: String }
 
+    /// What ffmpeg's AAC encoder logs when its input has NaN samples. It stops encoding audio, but the video goes on.
+    static let nanAudioError = "contains (near) NaN"
+
     private static func runOnce(ff: String, rec: Recording, s: AppSettings, videoSource: URL?, micOverride: URL?, segments: [Segment]?,
                                 skipRnnoise: Bool, injectNaN: Bool, copyVideo: Bool = false, log: URL,
                                 onProgress: @escaping @Sendable (Double) -> Void) async throws -> String {
@@ -414,7 +419,13 @@ struct Processor {
         p.standardOutput = outPipe; p.standardError = errPipe
 
         let errBox = LockedBuffer()
-        errPipe.fileHandleForReading.readabilityHandler = { h in errBox.append(h.availableData) }
+        let stoppedForNaN = StopOnce()
+        errPipe.fileHandleForReading.readabilityHandler = { h in
+            errBox.append(h.availableData)
+            // The audio encoder gave up on NaN samples (RNNoise can make them). ffmpeg would still encode the whole
+            // video before it fails, hours on a long recording, so stop it now: `run` tries again without RNNoise.
+            if errBox.tailContains(Self.nanAudioError), stoppedForNaN.first() { p.terminate() }
+        }
         outPipe.fileHandleForReading.readabilityHandler = { h in
             guard let s = String(data: h.availableData, encoding: .utf8) else { return }
             for line in s.split(separator: "\n") where line.hasPrefix("out_time_us=") {
@@ -429,7 +440,8 @@ struct Processor {
         outPipe.fileHandleForReading.readabilityHandler = nil
         errPipe.fileHandleForReading.readabilityHandler = nil
         let stderr = String(decoding: errBox.data, as: UTF8.self)
-        appendLog("$ \(commandLine(ff, args))\n\n\(stderr)\nexit status \(p.terminationStatus)\n", to: log)
+        let stopNote = stoppedForNaN.happened ? "\n--- stopped early: the audio encoder got NaN samples, so the rest wasn't encoded ---\n" : ""
+        appendLog("$ \(commandLine(ff, args))\n\n\(stderr)\(stopNote)\nexit status \(p.terminationStatus)\n", to: log)
         guard p.terminationStatus == 0 else {
             try? fm.removeItem(at: partURL)
             throw FFmpegFailure(log: stderr, short: shortError(stderr))
@@ -460,6 +472,18 @@ final class LockedBuffer: @unchecked Sendable {
     private let l = NSLock(); private var d = Data()
     func append(_ x: Data) { l.lock(); d.append(x); l.unlock() }
     var data: Data { l.lock(); defer { l.unlock() }; return d }
+    /// Whether the last `window` bytes contain `text` (a line can arrive split across two reads).
+    func tailContains(_ text: String, window: Int = 512) -> Bool {
+        l.lock(); defer { l.unlock() }
+        return String(decoding: d.suffix(window), as: UTF8.self).contains(text)
+    }
+}
+
+/// True for the first caller only.
+final class StopOnce: @unchecked Sendable {
+    private let l = NSLock(); private var done = false
+    func first() -> Bool { l.lock(); defer { l.unlock() }; if done { return false }; done = true; return true }
+    var happened: Bool { l.lock(); defer { l.unlock() }; return done }
 }
 
 extension Processor {

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
-import AVFoundation
+// AVCaptureSession predates Sendable; Apple documents starting and stopping it off the main thread.
+@preconcurrency import AVFoundation
 
 // MARK: Region selection
 

@@ -156,7 +156,7 @@ enum EchoCanceller {
         /// One block: x = reference (B), d = mic (B) → e (B) and ŷ (B).
         func step(x: UnsafePointer<Float>, d: UnsafePointer<Float>, e: UnsafeMutablePointer<Float>, yhat: UnsafeMutablePointer<Float>, adapt: Bool, mu: Float) -> Stats {
             // 1. spectrum of [xPrev | x]
-            xPrev.withUnsafeBufferPointer { memcpy(a1, $0.baseAddress!, B * 4) }
+            _ = xPrev.withUnsafeBufferPointer { memcpy(a1, $0.baseAddress!, B * 4) }
             memcpy(a1 + B, x, B * 4); memset(a2, 0, N * 4)
             slot = (slot + 1) % P
             let sr_ = X_r + slot * N, si_ = X_i + slot * N

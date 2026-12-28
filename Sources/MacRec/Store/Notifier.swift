@@ -1,5 +1,5 @@
 import Foundation
-import UserNotifications
+@preconcurrency import UserNotifications
 
 /// "Recording ready" and similar notifications, when Settings allows them.
 enum Notifier {

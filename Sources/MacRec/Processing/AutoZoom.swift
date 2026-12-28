@@ -178,8 +178,11 @@ enum AutoZoom {
             return out
         }
 
+        // The reader and writer aren't Sendable; the callback below is their only user, on the serial queue `q`.
+        let av = RenderAV(win: win, reader: reader, adaptor: adaptor, writer: writer)
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             win.requestMediaDataWhenReady(on: q) {
+                let (win, reader, adaptor, writer) = (av.win, av.reader, av.adaptor, av.writer)
                 while win.isReadyForMoreMediaData {
                     if k >= totalFrames || reader.status == .failed {
                         win.markAsFinished()
@@ -202,4 +205,13 @@ enum AutoZoom {
         if writer.status != .completed { throw writer.error ?? ProcessError.failed("Zoom render failed") }
         return true
     }
+}
+
+/// The render loop's AVFoundation objects, handed to `requestMediaDataWhenReady`'s callback, which runs on one
+/// serial queue and is their only user while it runs.
+private struct RenderAV: @unchecked Sendable {
+    let win: AVAssetWriterInput
+    let reader: AVAssetReader
+    let adaptor: AVAssetWriterInputPixelBufferAdaptor
+    let writer: AVAssetWriter
 }

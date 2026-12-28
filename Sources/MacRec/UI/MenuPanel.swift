@@ -15,6 +15,7 @@ enum MenuProblems {
         static let microphone = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
         static let camera = "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"
         static let storage = "x-apple.systempreferences:com.apple.settings.Storage"
+        static let freeUp = "macrec:free-up-space"
     }
 
     static func current(_ ctl: RecorderController, _ s: AppSettings) -> [Problem] {
@@ -31,13 +32,16 @@ enum MenuProblems {
         }
         if let e = ctl.lastError, !(e.contains("Screen Recording") && !screenOK) {
             if e.contains("Screen Recording") { out.append(Problem(text: e, fixURL: Pane.screen)) }
-            else if e.localizedCaseInsensitiveContains("disk space") { out.append(Problem(text: e, fixURL: Pane.storage)) }
+            else if e.localizedCaseInsensitiveContains("disk space") || e.localizedCaseInsensitiveContains("disk is almost full") {
+                out.append(Problem(text: e, fixURL: Pane.freeUp))
+            }
             else { out.append(Problem(text: e, fixURL: nil)) }
         }
         return out
     }
 
     static func fix(_ s: String) {
+        if s == Pane.freeUp { AppRouter.open(.freeUpSpace); return }
         guard let url = URL(string: s) else { return }
         if s == Pane.screen { fixScreenRecording(url); return }
         NSWorkspace.shared.open(url)
@@ -146,6 +150,7 @@ struct MenuPanelView: View {
     @ObservedObject private var ctl = RecorderController.shared
     @ObservedObject private var store = SettingsStore.shared
     @ObservedObject private var catalog = RecorderController.shared.catalog
+    @ObservedObject private var disk = DiskWatch.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -262,6 +267,23 @@ struct MenuPanelView: View {
         .buttonStyle(RaisedButtonStyle(prominent: true, radius: 12))
         .disabled(!canRecord).opacity(canRecord ? 1 : 0.5)
         .keyboardShortcut(.defaultAction)
+        diskNote
+    }
+
+    /// Under Record: how long the space lasts at this display's rate, when that's under 15 minutes.
+    @ViewBuilder private var diskNote: some View {
+        if let r = disk.reading, r.level != .ok {
+            HStack(spacing: 8) {
+                Image(systemName: "internaldrive").font(.system(size: 11))
+                Text(r.level == .full ? "Not enough space to record" : "\(DiskSpace.timeLeftText(r)) at this display's rate")
+                    .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button { close(); AppRouter.open(.freeUpSpace) } label: { Text("Free up space").font(.system(size: 12, weight: .medium)) }
+                    .buttonStyle(.plain).foregroundStyle(Theme.ember)
+            }
+            .foregroundStyle(r.level >= .veryLow ? Color.red.opacity(0.9) : Color.orange.opacity(0.95))
+            .task { disk.checkIdle() }
+        }
     }
 
     private func sourceTile(_ mode: CaptureMode, _ title: String, _ symbol: String, _ key: Character) -> some View {

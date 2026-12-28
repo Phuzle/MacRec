@@ -1,0 +1,134 @@
+import { render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
+
+import { FreeUpSpace } from "@/components/free-up-space"
+import { RecordingBar } from "@/components/recording-bar"
+import { StorageSummary } from "@/components/storage-summary"
+import { setFetch, type CleanupOffer, type Disk } from "@/lib/api"
+import { diskText, diskTone } from "@/lib/disk"
+import { recorder } from "./fixtures"
+
+const disk = (over: Partial<Disk> = {}): Disk => ({
+  freeBytes: 3e9,
+  reserveBytes: 1e9,
+  level: "low",
+  minutesLeft: 12,
+  ...over,
+})
+
+describe("disk words", () => {
+  it("says how long the space lasts", () => {
+    expect(diskText(disk(), true)).toBe("About 12 minutes of space left")
+    expect(diskText(disk())).toBe(
+      "About 12 minutes of space left at this display's rate"
+    )
+    expect(diskText(disk({ minutesLeft: 0, level: "full" }))).toBe(
+      "Not enough space to record"
+    )
+    expect(diskText(disk({ minutesLeft: null }))).toBeNull()
+  })
+  it("picks a tone by level", () => {
+    expect(diskTone(disk({ level: "ok" }))).toBeNull()
+    expect(diskTone(disk())).toBe("warn")
+    expect(diskTone(disk({ level: "veryLow" }))).toBe("bad")
+    expect(diskTone(null)).toBeNull()
+  })
+})
+
+describe("warnings", () => {
+  it("shows the time left while recording", () => {
+    render(
+      <RecordingBar
+        state={recorder({
+          phase: "recording",
+          elapsedText: "41:10",
+          storage: disk({ level: "veryLow", minutesLeft: 3 }),
+        })}
+        mic={0}
+      />
+    )
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "About 3 minutes of space left. MacRec stops and saves before it's full"
+    )
+  })
+  it("says nothing when there's room", () => {
+    render(
+      <RecordingBar
+        state={recorder({ phase: "recording", storage: disk({ level: "ok" }) })}
+        mic={0}
+      />
+    )
+    expect(screen.queryByRole("status")).toBeNull()
+  })
+  it("links to Free up space from the storage summary", () => {
+    render(
+      <StorageSummary
+        storage={{
+          local: { usedBytes: 2e9, freeBytes: 3e9, count: 2, disk: disk() },
+          drive: null,
+          s3: null,
+          errors: {},
+        }}
+      />
+    )
+    expect(screen.getByRole("link", { name: "Free up space" })).toHaveAttribute(
+      "href",
+      "/settings/storage?free=1"
+    )
+  })
+})
+
+describe("free up space", () => {
+  const offer = (over: Partial<CleanupOffer> = {}): CleanupOffer => ({
+    uploaded: [
+      {
+        id: "u1",
+        title: "Standup",
+        bytes: 2e9,
+        createdAt: "2026-12-01T10:00:00Z",
+      },
+    ],
+    raws: [
+      {
+        id: "r1",
+        title: "Demo",
+        bytes: 5e8,
+        createdAt: "2026-12-02T10:00:00Z",
+      },
+    ],
+    temp: { bytes: 1e8, count: 2 },
+    freedBytes: null,
+    ...over,
+  })
+
+  it("deletes only what was ticked, after asking", async () => {
+    const posts: unknown[] = []
+    setFetch(
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/storage/cleanup" && init?.method === "POST") {
+          posts.push(JSON.parse(String(init.body)))
+          return new Response(
+            JSON.stringify(offer({ uploaded: [], freedBytes: 2e9 }))
+          )
+        }
+        return new Response(JSON.stringify(offer()))
+      }) as unknown as typeof fetch
+    )
+    const user = userEvent.setup()
+    render(<FreeUpSpace />)
+    const del = await screen.findByRole("button", { name: "Delete selected" })
+    expect(del).toBeDisabled()
+    await user.click(screen.getByRole("checkbox", { name: "Standup" }))
+    expect(screen.getByText("2 GB selected")).toBeInTheDocument()
+    await user.click(del)
+    expect(posts).toHaveLength(0)
+    await user.click(await screen.findByRole("button", { name: "Delete" }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toEqual({
+      deleteLocal: ["u1"],
+      deleteRaw: [],
+      temp: false,
+    })
+  })
+})

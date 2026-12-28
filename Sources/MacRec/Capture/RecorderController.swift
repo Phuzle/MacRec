@@ -44,6 +44,15 @@ final class RecorderController: ObservableObject {
     private var countdownTask: Task<Void, Never>?
     private var current: (id: UUID, folder: String, rect: CGRect)?
     private var engineRef = RecordingEngine()
+    let disk = DiskWatch.shared
+    private var lastDiskCheck = Date.distantPast
+    /// This recording was stopped because the disk was nearly full.
+    private var stoppedForSpace = false
+
+    /// Why Record can't start: the disk is at the reserve.
+    static func noRoomText(_ r: DiskSpace.Reading) -> String {
+        "Not enough disk space to record: \(ByteCountFormatter.string(fromByteCount: max(0, r.freeBytes), countStyle: .file)) free, and MacRec keeps \(ByteCountFormatter.string(fromByteCount: r.reserveBytes, countStyle: .file)) to finish a recording. Free up space first."
+    }
 
     var isActive: Bool { state != .idle }
 
@@ -136,8 +145,10 @@ final class RecorderController: ObservableObject {
         guard state == .idle else { return }
         lastError = nil
         let s = store.s
-        if let free = try? Paths.recordings.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, free < 2_000_000_000 {
-            lastError = "Less than 2 GB free disk space — free some up before recording."; return
+        // Under the reserve (or under a minute at this display's rate) a recording couldn't be finished.
+        disk.checkIdle()
+        if let r = disk.reading, r.level == .full {
+            lastError = Self.noRoomText(r); return
         }
         await catalog.refresh()
         if catalog.permissionDenied { lastError = "Screen Recording permission is needed. Enable MacRec in System Settings → Privacy & Security → Screen & System Audio Recording, then relaunch."; return }
@@ -227,6 +238,9 @@ final class RecorderController: ObservableObject {
             }
         }
         current = (UUID(), folder, displayFrame ?? .zero)
+        stoppedForSpace = false
+        disk.beginRecording(folder: dir, settings: settings)
+        lastDiskCheck = Date()
         if case .window(let w) = source { cursor.start(windowID: w.windowID) } else { cursor.start() }
         accumulated = 0; runningSince = Date(); elapsed = 0
         state = .recording
@@ -236,12 +250,15 @@ final class RecorderController: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.elapsed = self.accumulated + (self.runningSince.map { Date().timeIntervalSince($0) } ?? 0)
-                // Stop cleanly before the disk fills up and corrupts the file.
-                if Int(self.elapsed) % 5 == 0, self.state == .recording,
-                   let free = try? Paths.recordings.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
-                   free < 500_000_000 {
-                    self.lastError = "Stopped: less than 500 MB of disk space left."
-                    Task { await self.stop() }
+                // Every 5 s: the disk. Stop and save before it fills up, while there's room to finish the file.
+                if Date().timeIntervalSince(self.lastDiskCheck) >= 5 {
+                    self.lastDiskCheck = Date()
+                    if let r = self.disk.sample(recordedSeconds: self.elapsed), r.level == .full,
+                       self.state == .recording || self.state == .paused {
+                        self.stoppedForSpace = true
+                        self.lastError = "Stopped: the disk is almost full. Your recording is saved."
+                        Task { await self.stop() }
+                    }
                 }
             }
         }
@@ -302,9 +319,16 @@ final class RecorderController: ObservableObject {
             var rec = Recording(id: cur.id, title: title, folder: cur.folder, rawFile: "raw.mov", duration: r.duration,
                                 status: .recorded, hasMic: r.hasMic, hasSystem: r.hasSystem)
             rec.base = Paths.recordings.path
+            // Stopped for space: the export needs room too (the zoom render, the export). Without it, it waits.
+            let skipExport = stoppedForSpace
+                && !disk.roomToExport(rawBytes: DiskSpace.folderBytes(rec.dir), seconds: r.duration)
+            if skipExport { rec.note = "Not exported: the disk is almost full. Free up space, then export it." }
+            if stoppedForSpace {
+                disk.notify("Stopped: the disk is almost full", "Your recording is saved." + (skipExport ? " It wasn't exported, for lack of space." : ""))
+            }
             Library.shared.add(rec)
             teardown()
-            Pipeline.shared.afterRecording(rec.id)
+            Pipeline.shared.afterRecording(rec.id, skipExport: skipExport)
             NotificationCenter.default.post(name: .macrecShowLibrary, object: nil)
         } catch {
             cursor.stop(writeTo: URL(fileURLWithPath: "/dev/null"), captureRect: .zero, firstFrameHost: 0, pauses: [])
@@ -315,6 +339,8 @@ final class RecorderController: ObservableObject {
 
     private func teardown() {
         timer?.invalidate(); timer = nil
+        disk.endRecording()
+        stoppedForSpace = false
         hud.hide(); bubble.hide()
         engineLive = false; micMuted = false
         current = nil; state = .idle; elapsed = 0

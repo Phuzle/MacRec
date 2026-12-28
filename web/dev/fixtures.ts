@@ -287,6 +287,7 @@ export function defaultSettings(): Settings {
     rnnoiseModelPath: "",
     normalizeLoudness: true,
     trimSilence: false,
+    hardwareEncode: false,
     mixToSingleTrack: true,
     autoZoom: false,
     zoomLevel: 1.8,

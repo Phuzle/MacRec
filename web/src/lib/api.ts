@@ -107,6 +107,30 @@ export interface RecorderState {
   elapsedText: string
   lastError: string | null
   mic: { level: number; warning: string | null }
+  storage: Disk | null
+}
+
+// Room left for recording (docs/api.md, "Disk"). minutesLeft is at the
+// recording's rate, or outside recording at a guess for the next one.
+export type DiskLevel = "ok" | "low" | "veryLow" | "full"
+export interface Disk {
+  freeBytes: number
+  reserveBytes: number
+  level: DiskLevel
+  minutesLeft: number | null
+}
+
+export interface CleanupItem {
+  id: string
+  title: string
+  bytes: number
+  createdAt: string
+}
+export interface CleanupOffer {
+  uploaded: CleanupItem[]
+  raws: CleanupItem[]
+  temp: { bytes: number; count: number }
+  freedBytes: number | null
 }
 
 export type Permission = "granted" | "denied" | "unknown"
@@ -145,6 +169,7 @@ export interface Settings {
   rnnoiseModelPath: string
   normalizeLoudness: boolean
   trimSilence: boolean
+  hardwareEncode: boolean
   mixToSingleTrack: boolean
   // Auto-zoom
   autoZoom: boolean
@@ -194,7 +219,12 @@ export interface Settings {
 export type SettingsPatch = Partial<Omit<Settings, "secrets">>
 
 export interface Storage {
-  local: { usedBytes: number; freeBytes: number; count: number }
+  local: {
+    usedBytes: number
+    freeBytes: number
+    count: number
+    disk: Disk | null
+  }
   drive: {
     usedBytes: number
     limitBytes: number | null
@@ -389,6 +419,12 @@ export const api = {
   test: (dest: Destination) =>
     request<{ ok: boolean; message: string }>("POST", `/api/test/${dest}`),
   storage: () => request<Storage>("GET", "/api/storage"),
+  cleanup: () => request<CleanupOffer>("GET", "/api/storage/cleanup"),
+  runCleanup: (body: {
+    deleteLocal?: string[]
+    deleteRaw?: string[]
+    temp?: boolean
+  }) => request<CleanupOffer>("POST", "/api/storage/cleanup", body),
   chooseFolder: () =>
     request<{ path: string | null }>("POST", "/api/folders/recordings/choose"),
   revealFolder: (which: "recordings" | "support") =>

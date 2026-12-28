@@ -4,6 +4,7 @@ import { MicMeter } from "@/components/mic-meter"
 import { Button } from "@/components/ui/button"
 import { api, type RecorderState } from "@/lib/api"
 import { run } from "@/lib/actions"
+import { diskText } from "@/lib/disk"
 import { cn } from "@/lib/utils"
 
 // RecordingBar is the slim bar over every page while recording: the live
@@ -56,6 +57,21 @@ export function RecordingBar({
       {phase === "recording" && (
         <MicMeter level={mic} bars={10} className="max-sm:hidden" />
       )}
+      {(phase === "recording" || phase === "paused") &&
+        state.storage &&
+        state.storage.level !== "ok" && (
+          <span
+            role="status"
+            className={cn(
+              "truncate text-xs font-medium",
+              state.storage.level === "low" ? "text-warn-text" : "text-bad-text"
+            )}
+          >
+            {diskText(state.storage, true)}
+            {state.storage.level !== "low" &&
+              ". MacRec stops and saves before it's full"}
+          </span>
+        )}
       {state.mic.warning && (
         <span className="truncate text-xs text-warn-text max-md:hidden">
           {state.mic.warning}

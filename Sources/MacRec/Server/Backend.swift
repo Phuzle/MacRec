@@ -17,7 +17,8 @@ enum Backend {
         let live = p.name == "recording" || p.name == "paused"
         return RecorderStateDTO(phase: p.name, countdown: p.countdown, elapsed: (ctl.elapsed * 10).rounded() / 10,
                                 elapsedText: ctl.elapsedText, lastError: ctl.lastError,
-                                mic: .init(level: live ? Double(ctl.micLevel) : 0, warning: live ? ctl.micWarning : nil))
+                                mic: .init(level: live ? Double(ctl.micLevel) : 0, warning: live ? ctl.micWarning : nil),
+                                storage: DiskWatch.shared.reading.map(DiskDTO.init))
     }
 
     static func permissions() -> PermissionsDTO {
@@ -166,7 +167,39 @@ enum Backend {
             do { let u = try await StorageReport.drive(); drive = .init(usedBytes: u.usedBytes, limitBytes: u.limitBytes, appBytes: u.appBytes, appCount: u.appCount) }
             catch { errors["drive"] = error.localizedDescription }
         }
-        return StorageDTO(local: .init(usedBytes: l.usedBytes, freeBytes: l.freeBytes, count: l.count), drive: drive, s3: s3, errors: errors)
+        DiskWatch.shared.checkIdle()
+        return StorageDTO(local: .init(usedBytes: l.usedBytes, freeBytes: l.freeBytes, count: l.count, disk: DiskWatch.shared.reading.map(DiskDTO.init)),
+                          drive: drive, s3: s3, errors: errors)
+    }
+
+    // MARK: Free up space
+
+    static func cleanup() -> CleanupDTO {
+        CleanupDTO(Cleanup.offer(Library.shared.items, busy: pipeline.isBusy))
+    }
+
+    struct CleanupBody: Decodable { var deleteLocal: [String]?; var deleteRaw: [String]?; var temp: Bool? }
+
+    static func runCleanup(_ b: CleanupBody) throws -> CleanupDTO {
+        func ids(_ v: [String]?, _ key: String) throws -> [UUID] {
+            try (v ?? []).map { s in
+                guard let id = UUID(uuidString: s) else { throw SettingsMapping.bad(key, "has an id that isn't a recording: \(s)") }
+                return id
+            }
+        }
+        let local = try ids(b.deleteLocal, "deleteLocal"), raw = try ids(b.deleteRaw, "deleteRaw")
+        guard !local.isEmpty || !raw.isEmpty || b.temp == true else { throw APIError(.bad_request, "Nothing was picked to delete.", fix: nil) }
+        do {
+            let freed = try Cleanup.run(deleteLocal: local, deleteRaw: raw, temp: b.temp == true, lib: Library.shared, busy: pipeline.isBusy)
+            DiskWatch.shared.checkIdle()
+            return CleanupDTO(Cleanup.offer(Library.shared.items, busy: pipeline.isBusy), freed: freed)
+        } catch let e as Cleanup.Failure {
+            switch e {
+            case .notFound: throw APIError.notFound
+            case .busy(let t): throw APIError.busy("Something is still running for “\(t)”.")
+            case .notAllowed(let m): throw APIError(.bad_request, m, fix: nil)
+            }
+        }
     }
 
     static func about(port: Int) async -> AboutDTO {

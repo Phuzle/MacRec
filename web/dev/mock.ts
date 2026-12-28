@@ -24,7 +24,9 @@ import { join } from "node:path"
 
 import type {
   CaptureMode,
+  CleanupOffer,
   Destination,
+  Disk,
   EventMap,
   EventName,
   ExportProfile,
@@ -48,6 +50,9 @@ import {
   transcriptDone,
   transcriptFor,
 } from "./fixtures"
+
+// The mock's free disk space (see disk() below).
+const freeBytes = Number(Bun.env.MOCK_FREE_GB ?? 182.4) * 1e9
 
 const port = Number(Bun.env.MOCK_PORT ?? 7399)
 const auth = Bun.env.MOCK_AUTH === "1"
@@ -103,6 +108,7 @@ function fresh(scenario: Scenario) {
     permissions: perms,
     ffmpeg,
     recorder: idle(),
+    tempCleared: false,
     // what a process call on the failed fixture does: fail once more with
     // RNNoise, then pass without it
     jobs: new Map<string, ReturnType<typeof setInterval>>(),
@@ -117,6 +123,51 @@ function idle(): RecorderState {
     elapsedText: "00:00",
     lastError: null,
     mic: { level: 0, warning: null },
+    storage: disk(),
+  }
+}
+
+// The disk as the app reports it: free space, the 1 GB reserve, and minutes
+// at about 3.4 MB/s (a Retina display at 60 fps). MOCK_FREE_GB sets the
+// free space, to see the low-space warnings (set at the top).
+function disk(free = freeBytes): Disk {
+  const reserve = 1e9
+  const minutes = Math.max(0, Math.floor((free - reserve) / 3.4e6 / 60))
+  const level =
+    free <= reserve || minutes < 1
+      ? "full"
+      : minutes < 5
+        ? "veryLow"
+        : minutes < 15 || free < 5e9
+          ? "low"
+          : "ok"
+  return {
+    freeBytes: free,
+    reserveBytes: reserve,
+    level,
+    minutesLeft: minutes,
+  }
+}
+
+function cleanupOffer(freed: number | null = null): CleanupOffer {
+  const item = (r: Recording, bytes: number) => ({
+    id: r.id,
+    title: r.title,
+    bytes,
+    createdAt: r.createdAt,
+  })
+  const idle = state.items.filter((r) => !isBusyStatus(r))
+  return {
+    uploaded: idle
+      .filter((r) => r.status === "uploaded" && !r.cloudOnly)
+      .map((r) => item(r, r.sizeBytes))
+      .sort((a, b) => b.bytes - a.bytes),
+    raws: idle
+      .filter((r) => r.hasFinal && r.hasRaw)
+      .map((r) => item(r, Math.round(r.sizeBytes * 0.8)))
+      .sort((a, b) => b.bytes - a.bytes),
+    temp: { bytes: 412_000_000, count: state.tempCleared ? 0 : 3 },
+    freedBytes: freed,
   }
 }
 
@@ -789,8 +840,9 @@ function storage(): Storage {
   return {
     local: {
       usedBytes: local.reduce((a, r) => a + r.sizeBytes, 0),
-      freeBytes: 182_400_000_000,
+      freeBytes: freeBytes,
       count: local.length,
+      disk: disk(),
     },
     drive: s.uploadDrive
       ? {
@@ -1155,6 +1207,50 @@ async function route(req: Request): Promise<Response> {
     })
   }
   if (path === "/api/storage" && method === "GET") return json(storage())
+  if (path === "/api/storage/cleanup" && method === "GET")
+    return json(cleanupOffer())
+  if (path === "/api/storage/cleanup" && method === "POST") {
+    const b = await body<{
+      deleteLocal?: string[]
+      deleteRaw?: string[]
+      temp?: boolean
+    }>(req)
+    if (!b.deleteLocal?.length && !b.deleteRaw?.length && !b.temp)
+      throw new HttpError(400, "bad_request", "Nothing was picked to delete.")
+    const offer = cleanupOffer()
+    let freed = 0
+    for (const id of b.deleteLocal ?? []) {
+      const r = state.items.find((x) => x.id === id)
+      const o = offer.uploaded.find((x) => x.id === id)
+      if (!r || !o)
+        throw new HttpError(
+          400,
+          "bad_request",
+          "That recording isn't uploaded, so its local copy stays."
+        )
+      freed += o.bytes
+      Object.assign(r, { cloudOnly: true, hasFinal: false, hasRaw: false })
+      broadcast("recording", r)
+    }
+    for (const id of b.deleteRaw ?? []) {
+      const r = state.items.find((x) => x.id === id)
+      const o = offer.raws.find((x) => x.id === id)
+      if (!r || !o)
+        throw new HttpError(
+          400,
+          "bad_request",
+          "That recording has no export, so its raw capture stays."
+        )
+      freed += o.bytes
+      Object.assign(r, { hasRaw: false })
+      broadcast("recording", r)
+    }
+    if (b.temp) {
+      freed += offer.temp.bytes
+      state.tempCleared = true
+    }
+    return json(cleanupOffer(freed))
+  }
   m = /^\/api\/folders\/(recordings|support)\/(reveal|choose)$/.exec(path)
   if (m && method === "POST") {
     if (m[2] === "reveal") return json({ ok: true })

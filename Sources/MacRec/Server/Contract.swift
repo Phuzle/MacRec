@@ -82,10 +82,12 @@ struct RecorderStateDTO: Encodable, Sendable, Equatable {
     let elapsedText: String
     @Null var lastError: String?
     let mic: Mic
+    @Null var storage: DiskDTO?
 
-    /// Equal apart from the clock and the mic level, which change all the time.
+    /// Equal apart from the clock, the mic level and the minutes left, which change all the time.
     func sameExceptTicking(_ o: RecorderStateDTO) -> Bool {
         phase == o.phase && countdown == o.countdown && lastError == o.lastError && mic.warning == o.mic.warning
+            && storage?.level == o.storage?.level
     }
 }
 
@@ -106,8 +108,35 @@ struct SourcesDTO: Encodable, Sendable {
     let cameras: [Camera]
 }
 
+/// Room left for recording: the level, and minutes left at the recording's rate (or, outside recording, at a guess
+/// for the next one on the main display).
+struct DiskDTO: Encodable, Sendable, Equatable {
+    let freeBytes: Int64
+    let reserveBytes: Int64
+    let level: String                 // ok | low | veryLow | full
+    @Null var minutesLeft: Int?
+
+    init(_ r: DiskSpace.Reading) {
+        freeBytes = r.freeBytes; reserveBytes = r.reserveBytes; level = r.level.rawValue; minutesLeft = r.minutesLeft
+    }
+}
+
+struct CleanupDTO: Encodable, Sendable {
+    struct Item: Encodable, Sendable { let id: String; let title: String; let bytes: Int64; let createdAt: Date }
+    struct Temp: Encodable, Sendable { let bytes: Int64; let count: Int }
+    let uploaded: [Item]
+    let raws: [Item]
+    let temp: Temp
+    @Null var freedBytes: Int64?
+
+    init(_ o: Cleanup.Offer, freed: Int64? = nil) {
+        func items(_ v: [Cleanup.Item]) -> [Item] { v.map { Item(id: $0.id.apiID, title: $0.title, bytes: $0.bytes, createdAt: $0.createdAt) } }
+        uploaded = items(o.uploaded); raws = items(o.raws); temp = Temp(bytes: o.tempBytes, count: o.tempCount); freedBytes = freed
+    }
+}
+
 struct StorageDTO: Encodable, Sendable {
-    struct Local: Encodable, Sendable { let usedBytes: Int64; let freeBytes: Int64; let count: Int }
+    struct Local: Encodable, Sendable { let usedBytes: Int64; let freeBytes: Int64; let count: Int; @Null var disk: DiskDTO? }
     struct Drive: Encodable, Sendable { let usedBytes: Int64; @Null var limitBytes: Int64?; let appBytes: Int64; let appCount: Int }
     struct S3: Encodable, Sendable { let usedBytes: Int64; let count: Int }
     let local: Local

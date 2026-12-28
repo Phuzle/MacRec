@@ -148,7 +148,12 @@ export function TopNav({ route }: { route: Route }) {
         <MoreMenu />
         <Button
           size="sm"
-          disabled={!idle}
+          disabled={!idle || recorder?.storage?.level === "full"}
+          title={
+            idle && recorder?.storage?.level === "full"
+              ? "Not enough disk space to record. Free up space in Settings › Storage."
+              : undefined
+          }
           onClick={() =>
             run(() => api.start(), { error: "Could not start recording" })
           }

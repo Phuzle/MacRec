@@ -304,6 +304,7 @@ enum PopupMenu {
 struct HUDView: View {
     @ObservedObject var ctl: RecorderController
     @ObservedObject private var store = SettingsStore.shared   // shortcuts and devices in the labels
+    @ObservedObject private var disk = DiskWatch.shared
     var onShrink: () -> Void = {}
     @State private var levels = [Float](repeating: 0, count: 26)
 
@@ -314,10 +315,16 @@ struct HUDView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) { content }
-            Text(metaLine)
-                .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.white.opacity(0.5))
-                .lineLimit(1).truncationMode(.tail)
-                .padding(.leading, 2)
+            HStack(spacing: 0) {
+                if let (text, color) = diskWarning {
+                    Text(text).foregroundStyle(color)
+                    Text("  ·  ").foregroundStyle(.white.opacity(0.5))
+                }
+                Text(metaLine).foregroundStyle(.white.opacity(0.5))
+            }
+            .font(.system(size: 10.5, design: .monospaced))
+            .lineLimit(1).truncationMode(.tail)
+            .padding(.leading, 2)
         }
         .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 7)
         .frame(width: HUDPanel.size.width, height: HUDPanel.size.height, alignment: .leading)
@@ -327,6 +334,18 @@ struct HUDView: View {
         // The main queue, not RunLoop.main: a run-loop scheduler pauses while a menu is open (the mic and camera menus).
         .onReceive(ctl.$micLevel.throttle(for: .milliseconds(70), scheduler: DispatchQueue.main, latest: true)) { v in
             levels.removeFirst(); levels.append(ctl.state == .recording && !ctl.micIsOff ? v : 0)
+        }
+    }
+
+    /// Low: the time left, in amber. Very low: a countdown, in red.
+    private var diskWarning: (String, Color)? {
+        guard ctl.state == .recording || ctl.state == .paused, let r = disk.reading else { return nil }
+        switch r.level {
+        case .ok: return nil
+        case .low: return ("Space: ~\(max(1, Int(((r.secondsLeft ?? 0) / 60).rounded()))) min", .orange)
+        case .veryLow, .full:
+            let s = Int(r.secondsLeft ?? 0)
+            return ("Space: \(s / 60):\(String(format: "%02d", s % 60)) left", .red)
         }
     }
 

@@ -18,6 +18,7 @@ import {
   permissionText,
 } from "@/components/permission-row"
 import { ShortcutInput } from "@/components/shortcut-input"
+import { FreeUpSpace } from "@/components/free-up-space"
 import { StorageSummary } from "@/components/storage-summary"
 import {
   AlertDialog,
@@ -593,6 +594,13 @@ function ExportSection({ s, patch }: P) {
           k="autoProcess"
           label="Export automatically"
           description="Right after you stop. Off leaves it for later."
+        />
+        <Toggle
+          s={s}
+          patch={patch}
+          k="hardwareEncode"
+          label="Encode with the media engine"
+          description="Share and Web only. Uses about a third of the CPU, but the files come out several times larger. Archive always uses x265."
         />
       </Section>
       <section aria-label="Default profile" className="flex flex-col gap-3">
@@ -1268,6 +1276,7 @@ function StorageSection({ s, patch }: P) {
           <StorageSummary storage={storage.data} className="border-y py-4" />
         )}
       </section>
+      <FreeUpSpace onFreed={storage.reload} />
       <Section title="Cleanup">
         <Row
           label="After upload"

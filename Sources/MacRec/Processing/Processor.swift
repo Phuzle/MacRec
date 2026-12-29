@@ -19,7 +19,8 @@ enum FFmpeg {
 
 /// Post-processing: per-track audio cleanup → mix → loudness normalize, and video re-encode to an export profile.
 struct Processor {
-    /// The arnndn model to use, or nil when RNNoise is off (it is experimental: arnndn with sh.rnnn has produced NaN audio).
+    /// The arnndn model to use, or nil when RNNoise is off. arnndn's NaN output at the end of the audio is
+    /// cleared by `dropNaN`; if NaN still reaches the encoder, the export runs again without RNNoise.
     static func rnnoiseModel(_ s: AppSettings) -> String? {
         guard s.cleanAudio, s.rnnoiseEnabled else { return nil }
         // A model path set in Settings wins; otherwise use the one bundled in the app (Resources/rnnoise).
@@ -51,7 +52,7 @@ struct Processor {
             if s.cleanAudio {
                 f += ["highpass=f=80", "adeclick"]
                 if !skipRnnoise, let model = rnnoiseModel(s) {
-                    f.append("arnndn=m=\(filterValue(model))")
+                    f += ["arnndn=m=\(filterValue(model))", dropNaN]
                 }
                 f += ["afftdn=nr=14:nf=-45:tn=1",       // spectral denoise, tracks noise floor
                       "agate=threshold=0.012:ratio=2:attack=5:release=250", // soften between-speech hiss
@@ -398,6 +399,13 @@ struct Processor {
 
     /// What ffmpeg's AAC encoder logs when its input has NaN samples. It stops encoding audio, but the video goes on.
     static let nanAudioError = "contains (near) NaN"
+
+    /// Runs right after arnndn and turns NaN samples into silence. arnndn works in 10 ms blocks, and its output for
+    /// the last, partial block is garbage (often NaN) when the audio doesn't end on a block boundary: one 10 ms
+    /// block, which the denoise and loudness steps then spread until the AAC encoder rejects the whole export.
+    /// The aresample after it (a no-op at 48 kHz) is needed: ffmpeg 9.1 crashes (SIGSEGV) when aeval's `c=same`
+    /// meets the stereo aformat at the end of the chain without a format boundary in between.
+    static let dropNaN = "aeval=exprs='if(isnan(val(ch)),0,val(ch))':c=same,aresample=48000"
 
     private static func runOnce(ff: String, rec: Recording, s: AppSettings, videoSource: URL?, micOverride: URL?, segments: [Segment]?,
                                 skipRnnoise: Bool, injectNaN: Bool, copyVideo: Bool = false, log: URL,

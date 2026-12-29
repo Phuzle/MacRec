@@ -99,45 +99,55 @@ final class Pipeline: ObservableObject {
             var zoomed: URL?
             let cursorURL = rec.dir.appendingPathComponent("cursor.json")
             let zooms = st.autoZoom && FileManager.default.fileExists(atPath: cursorURL.path)
+            // Each step before the final export takes a share of the progress bar, the export the rest.
+            var progressAt = 0.0
+            func step(_ w: Double) -> @Sendable (Double) -> Void {
+                let b = progressAt
+                progressAt += w
+                return { p in Task { @MainActor in Library.shared.setProgress(id, b + p * w) } }
+            }
+            var aec: (url: URL, note: String)?
+            if st.echoCancel {
+                aec = try await Processor.cancelEcho(rec: rec, progress: step(0.15))
+                if aec == nil { progressAt = 0 }   // nothing to cancel: it took no time
+            }
+            defer { if let a = aec { try? FileManager.default.removeItem(at: a.url) } }
             // Export while recording: the video is mostly encoded already. Encode the rest and join it; on any
-            // trouble, the full export below.
+            // trouble, the full export below. With cuts (silences or a trim), only when enough of it can be copied.
             var liveVideo: URL?
-            var liveLog = ""   // added to process.log after the export (which starts it afresh)
+            var speech: Processor.Speech?
+            var liveLog = ""   // added to process.log after the export
             if let m = LivePieces.load(rec.dir) {
                 if let why = LivePieces.unusable(m, rec: rec, s: st, zooms: zooms) {
                     liveLog = "--- not using the video exported while recording: \(why) ---\n"
                 } else {
-                    do {
-                        let t0 = Date()
-                        liveVideo = try await LivePieces.finish(rec: rec, manifest: m, s: st) { p in
-                            Task { @MainActor in Library.shared.setProgress(id, p * 0.4) }
+                    let sp = await Processor.speech(rec: rec, settings: st, micOverride: aec?.url, log: rec.logURL)
+                    speech = sp
+                    let range = Processor.trimRange(duration: rec.duration, trimStart: rec.trimStart, trimEnd: rec.trimEnd)
+                    let keep = sp.segments ?? (range.start > 0 || range.end < rec.duration ? [range] : nil)
+                    if let keep, let why = SmartCut.whyNot(keep, fps: st.fps, frames: LivePieces.frames(0, rec.duration, fps: st.fps)) {
+                        liveLog = "--- not using the video exported while recording: \(why) ---\n"
+                    } else {
+                        do {
+                            let t0 = Date()
+                            liveVideo = try await LivePieces.finish(rec: rec, manifest: m, s: st, progress: step(0.35))
+                            liveLog = String(format: "--- video exported while recording: %.0f s of %.0f s were done; the rest took %.1f s ---\n",
+                                             m.doneUntil, rec.duration, Date().timeIntervalSince(t0))
+                        } catch {
+                            liveLog = "--- the video exported while recording couldn't be finished (\(error.localizedDescription)); exporting it all ---\n"
                         }
-                        liveLog = String(format: "--- video exported while recording: %.0f s of %.0f s were done; the rest took %.1f s ---\n",
-                                         m.doneUntil, rec.duration, Date().timeIntervalSince(t0))
-                    } catch {
-                        liveLog = "--- the video exported while recording couldn't be finished (\(error.localizedDescription)); exporting it all ---\n"
                     }
                 }
             }
             if liveVideo == nil, zooms {
                 let out = rec.dir.appendingPathComponent("zoomed.mov")
                 if try await AutoZoom.render(raw: rec.rawURL, cursor: cursorURL, out: out, fps: st.fps, zoomLevel: st.zoomLevel,
-                                             highlight: st.clickHighlight, burstsOnly: st.zoomOnlyBursts, progress: { p in
-                    Task { @MainActor in Library.shared.setProgress(id, p * 0.5) }
-                }) { zoomed = out }
+                                             highlight: st.clickHighlight, burstsOnly: st.zoomOnlyBursts, progress: step(0.45)) { zoomed = out }
             }
             defer { if let z = zoomed { try? FileManager.default.removeItem(at: z) } }
-            var aec: (url: URL, note: String)?
-            if st.echoCancel {
-                let zb = zoomed == nil ? (liveVideo == nil ? 0.0 : 0.4) : 0.5
-                aec = try await Processor.cancelEcho(rec: rec) { p in
-                    Task { @MainActor in Library.shared.setProgress(id, zb + p * 0.15) }
-                }
-            }
-            defer { if let a = aec { try? FileManager.default.removeItem(at: a.url) } }
-            let base = (zoomed == nil ? (liveVideo == nil ? 0.0 : 0.4) : 0.5) + (aec == nil ? 0 : 0.15)
+            let base = progressAt
             let out = try await Processor.run(rec: rec, settings: st, videoSource: liveVideo ?? zoomed, micOverride: aec?.url,
-                                              skipRnnoise: skipRnnoise, copyVideo: liveVideo != nil) { p in
+                                              skipRnnoise: skipRnnoise, copyVideo: liveVideo != nil, speech: speech) { p in
                 Task { @MainActor in Library.shared.setProgress(id, base + p * (1 - base)) }
             }
             if !liveLog.isEmpty { Processor.appendLog("\n" + liveLog, to: rec.logURL) }

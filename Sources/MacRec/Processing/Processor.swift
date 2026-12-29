@@ -80,14 +80,28 @@ struct Processor {
     /// - injectNaN (debug builds only) breaks the RNNoise chain on purpose.
     static func filterGraph(hasSystem: Bool, hasMic: Bool, s: AppSettings, micInput: String? = nil, video: String = "[0:v:0]",
                             videoFilter: String? = nil, videoFPS: Int? = nil, segments: [Segment]? = nil,
-                            skipRnnoise: Bool = false, injectNaN: Bool = false) -> (graph: String, maps: [String])? {
+                            cutVideo: Bool = true, skipRnnoise: Bool = false, injectNaN: Bool = false) -> (graph: String, maps: [String])? {
         let segments = segments.flatMap { $0.isEmpty ? nil : $0 }
-        guard hasSystem || hasMic || segments != nil else { return nil }
+        guard hasSystem || hasMic || (segments != nil && cutVideo) else { return nil }
         var chains = trackChains(hasSystem: hasSystem, hasMic: hasMic, s: s, micInput: micInput, skipRnnoise: skipRnnoise)
         var mic = hasMic ? "[mic]" : nil, sys = hasSystem ? "[sys]" : nil
         var maps: [String] = []
 
-        if let segs = segments {
+        if let segs = segments, !cutVideo {
+            // The video is already cut (smart cut, see SmartCut): cut each audio track to the same stretches. They're whole
+            // frames, so each is cut to the microsecond and padded to its exact length; the audio stays on the picture.
+            for (input, tag) in [(mic ?? "", "m"), (sys ?? "", "s")] where !input.isEmpty {
+                let parts = segs.indices.map { "[\(tag)\($0)]" }
+                if segs.count > 1 { chains.append("\(input)asplit=\(segs.count)\(parts.joined())") }
+                for (i, seg) in segs.enumerated() {
+                    let src = segs.count > 1 ? parts[i] : input
+                    chains.append("\(src)atrim=start=\(fmt6(seg.start)):end=\(fmt6(seg.end)),asetpts=PTS-STARTPTS,apad=whole_dur=\(fmt6(seg.length))[\(tag)\(i)c]")
+                }
+                chains.append(segs.indices.map { "[\(tag)\($0)c]" }.joined() + "concat=n=\(segs.count):v=0:a=1[\(tag)cat]")
+            }
+            if mic != nil { mic = "[mcat]" }
+            if sys != nil { sys = "[scat]" }
+        } else if let segs = segments {
             // Cut the same segments from the video and each audio track, then join them all in one concat so they stay in sync.
             let v = videoFPS.map { "\(video)fps=\($0)[vcfr]" }
             if let v { chains.append(v) }
@@ -135,6 +149,7 @@ struct Processor {
     }
 
     private static func fmt(_ t: Double) -> String { String(format: "%.3f", t) }
+    private static func fmt6(_ t: Double) -> String { String(format: "%.6f", t) }
 
     /// The segments as long as they come out of the silence-cut export. The video is made constant-rate at `fps` and
     /// each piece trimmed to whole frames, and concat starts the next piece after the longer of its video and audio,
@@ -244,6 +259,16 @@ struct Processor {
         return args + ["-filter_complex", chains.joined(separator: ";"), "-map", "[sd]", "-f", "null", "-"]
     }
 
+    /// What "Trim long silences" found, when it was looked for before the export (the pipeline does, to choose between
+    /// smart cut and a full export before finishing the live export). `segments` nil: nothing to cut.
+    struct Speech: Sendable { var segments: [Segment]? }
+
+    /// `detectSpeech` for callers outside: the segments to keep, or nil. Notes what it did in `log`.
+    static func speech(rec: Recording, settings s: AppSettings, micOverride: URL?, log: URL) async -> Speech {
+        guard s.trimSilence, let ff = FFmpeg.path else { return Speech(segments: nil) }
+        return Speech(segments: await detectSpeech(ff: ff, rec: rec, s: s, micOverride: micOverride, log: log))
+    }
+
     /// Finds the segments to keep for "Trim long silences". Nil when there are no long silences or detection failed; the export
     /// then runs without silence trimming. Notes what it did in process.log.
     private static func detectSpeech(ff: String, rec: Recording, s: AppSettings, micOverride: URL?, log: URL) async -> [Segment]? {
@@ -324,8 +349,8 @@ struct Processor {
 
     /// The export's ffmpeg arguments (without the -progress options) and the length of the output, for progress. Exposed for tests.
     /// With `segments` (silence trimming) the user's trim is already in the segments, so no -ss/-to is added.
-    /// `copyVideo`: `videoSource` is already the finished video (the live export's joined pieces): it's copied in, not
-    /// encoded again. Only without segments or a trim.
+    /// `copyVideo`: `videoSource` is already the finished video (the live export's joined pieces, cut by SmartCut when
+    /// there are `segments`): it's copied in, not encoded again, and only the audio is cut to `segments`.
     static func exportArgs(rec: Recording, s: AppSettings, videoSource: URL? = nil, micOverride: URL? = nil, segments: [Segment]? = nil,
                            skipRnnoise: Bool = false, injectNaN: Bool = false, copyVideo: Bool = false,
                            output: String) -> (args: [String], duration: Double) {
@@ -337,7 +362,14 @@ struct Processor {
         let audio = ["-c:a", "aac", "-b:a", "192k"]
         let segments = segments.flatMap { $0.isEmpty ? nil : $0 }
         var outDur = rec.duration
-        if let segs = segments, let g = filterGraph(hasSystem: rec.hasSystem, hasMic: rec.hasMic, s: s, micInput: micLabel,
+        if copyVideo, videoSource != nil, let segs = segments {
+            args += ["-map", "1:v:0", "-c:v", "copy", "-movflags", "+faststart"]
+            if let g = filterGraph(hasSystem: rec.hasSystem, hasMic: rec.hasMic, s: s, micInput: micLabel, segments: segs,
+                                   cutVideo: false, skipRnnoise: skipRnnoise, injectNaN: injectNaN) {
+                args += ["-filter_complex", g.graph] + g.maps.flatMap { ["-map", $0] } + audio + audioTrackMetadata(g.maps)
+            }
+            outDur = segs.reduce(0) { $0 + $1.length }
+        } else if let segs = segments, let g = filterGraph(hasSystem: rec.hasSystem, hasMic: rec.hasMic, s: s, micInput: micLabel,
                                                     video: videoSource == nil ? "[0:v:0]" : "[1:v:0]",
                                                     videoFilter: videoFilter(s.exportProfile), videoFPS: s.fps, segments: segs,
                                                     skipRnnoise: skipRnnoise, injectNaN: injectNaN) {
@@ -367,20 +399,42 @@ struct Processor {
 
     /// Runs ffmpeg and reports progress 0...1 using `-progress pipe:1`. Writes `final.partial.mp4`, renamed to `final.mp4` only on
     /// success, and the whole ffmpeg log to `process.log`. If RNNoise is on and the log shows NaN, runs once more without it.
+    /// `speech`: the silences were looked for already (see `speech(rec:settings:micOverride:log:)`).
     static func run(rec: Recording, settings s: AppSettings, videoSource: URL? = nil, micOverride: URL? = nil, skipRnnoise: Bool = false,
-                    copyVideo: Bool = false, onProgress: @escaping @Sendable (Double) -> Void) async throws -> Output {
+                    copyVideo: Bool = false, speech: Speech? = nil,
+                    onProgress: @escaping @Sendable (Double) -> Void) async throws -> Output {
         guard let ff = FFmpeg.path else { throw ProcessError.noFFmpeg }
         let log = rec.dir.appendingPathComponent("process.log")
-        try? FileManager.default.removeItem(at: log)
+        if speech == nil { try? FileManager.default.removeItem(at: log) }   // else it starts with the silence detection
         let rnnoise = !skipRnnoise && rec.hasMic && rnnoiseModel(s) != nil
         var injectNaN = false
         #if DEBUG
         // Dev check of the fallback: MACREC_FORCE_RNNOISE_NAN=1 makes the first run with arnndn produce NaN audio.
         injectNaN = rnnoise && ProcessInfo.processInfo.environment["MACREC_FORCE_RNNOISE_NAN"] != nil
         #endif
-        let segments = s.trimSilence && !copyVideo ? await detectSpeech(ff: ff, rec: rec, s: s, micOverride: micOverride, log: log) : nil
-        let kept = segments.map { exportedLengths($0, fps: s.fps) }
+        var segments = if let speech { speech.segments }
+            else { s.trimSilence ? await detectSpeech(ff: ff, rec: rec, s: s, micOverride: micOverride, log: log) : nil }
+        var kept = segments.map { exportedLengths($0, fps: s.fps) }
             ?? [trimRange(duration: rec.duration, trimStart: rec.trimStart, trimEnd: rec.trimEnd)]
+        var videoSource = videoSource, copyVideo = copyVideo
+        // The live export's video with cuts (silences or the user's trim): cut it without encoding it all again. On any
+        // trouble, the full export from the raw capture.
+        let range = trimRange(duration: rec.duration, trimStart: rec.trimStart, trimEnd: rec.trimEnd)
+        let trimmed = range.start > 0 || range.end < rec.duration
+        if copyVideo, let live = videoSource, segments != nil || trimmed {
+            do {
+                let t0 = Date()
+                let c = try await SmartCut.cut(rec: rec, video: live, keep: segments ?? [range], s: s) { p in onProgress(p * 0.5) }
+                videoSource = c.url; segments = c.kept; kept = c.kept
+                appendLog(String(format: "--- smart cut: %d kept part(s); the edges were encoded again, the rest copied (%.1f s) ---\n\n",
+                                 c.kept.count, Date().timeIntervalSince(t0)), to: log)
+            } catch {
+                appendLog("--- smart cut failed (\(error.localizedDescription)); exporting it all ---\n\n", to: log)
+                videoSource = nil; copyVideo = false
+            }
+        }
+        let progressBase = copyVideo && (segments != nil || trimmed) ? 0.5 : 0.0
+        let onProgress: @Sendable (Double) -> Void = { [onProgress] p in onProgress(progressBase + p * (1 - progressBase)) }
         do {
             return Output(file: try await runOnce(ff: ff, rec: rec, s: s, videoSource: videoSource, micOverride: micOverride,
                                                   segments: segments, skipRnnoise: !rnnoise, injectNaN: injectNaN, copyVideo: copyVideo, log: log, onProgress: onProgress),

@@ -100,8 +100,14 @@ After you start, a 3-second countdown runs in the HUD, so you can get ready. Pre
 While you record, a small bar floats on the screen with:
 
 - a red dot (orange while paused) and the time
-- your mic level. It is dimmed when the mic is off, and shows a warning sign when the mic has been silent for 10 seconds or is clipping. Hover over it to see which.
+- your mic level
+- the microphone and camera buttons, which switch them during the recording. A slashed icon means it's off; hover over a button to see which device is in use.
 - pause or resume, and stop
+- a status line under these, only when there's something to show:
+  - a speaker icon while system audio is recorded;
+  - a warning sign with the reason when the mic has been silent for 10 seconds or is clipping;
+  - how the export while recording is doing;
+  - how much recording time is left when the disk is low.
 
 The HUD is never in the recording. It starts at the top of the screen, just below the menu bar. Drag it where you want it, and MacRec remembers the place. It stays clear of the menu bar and the Dock.
 

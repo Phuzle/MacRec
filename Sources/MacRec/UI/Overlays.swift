@@ -317,15 +317,19 @@ struct HUDView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) { content }
-            HStack(spacing: 0) {
-                if let (text, color) = diskWarning {
-                    Text(text).foregroundStyle(color)
-                    Text("  ·  ").foregroundStyle(.white.opacity(0.5))
+            HStack(spacing: 10) {
+                ForEach(metaItems) { item in
+                    HStack(spacing: 4) {
+                        Image(systemName: item.symbol).font(.system(size: 9, weight: .semibold))
+                        if let t = item.text { Text(t).lineLimit(1).truncationMode(.tail) }
+                    }
+                    .foregroundStyle(item.color)
+                    .layoutPriority(item.priority)
+                    .help(item.help).accessibilityElement(children: .combine).accessibilityLabel(item.help)
                 }
-                Text(metaLine).foregroundStyle(.white.opacity(0.5))
             }
-            .font(.system(size: 10.5, design: .monospaced))
-            .lineLimit(1).truncationMode(.tail)
+            .font(.system(size: 10.5))
+            .frame(height: 13)
             .padding(.leading, 2)
         }
         .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 7)
@@ -356,15 +360,34 @@ struct HUDView: View {
         }
     }
 
-    private var metaLine: String {
-        let s = store.s
-        var parts: [String] = []
-        parts.append(ctl.micIsOff ? "Mic off" : InputDevices.micName(s))
-        if s.recordSystemAudio { parts.append("System audio") }
-        parts.append(ctl.cameraShown ? InputDevices.cameraName(s) : "No camera")
-        if let w = ctl.micWarning, ctl.state == .recording, !ctl.micIsOff { parts.append(w) }
-        if let l = live.statusText { parts.append(l) }
-        return parts.joined(separator: "  ·  ")
+    struct MetaItem: Identifiable {
+        var id: String
+        var symbol: String
+        var text: String?      // nil: the icon alone, its meaning in `help`
+        var color: Color
+        var help: String
+        var priority: Double = 0   // kept whole first when the line runs out of room
+    }
+
+    /// The line under the controls: only what the buttons don't show. The mic and camera are the buttons' icons (their
+    /// names are in the tooltips), so device names, which can be long, no longer push the rest off the end.
+    private var metaItems: [MetaItem] {
+        var items: [MetaItem] = []
+        let dim = Color.white.opacity(0.5)
+        if let (text, color) = diskWarning {
+            items.append(MetaItem(id: "disk", symbol: "internaldrive", text: text, color: color, help: text, priority: 3))
+        }
+        if store.s.recordSystemAudio {
+            items.append(MetaItem(id: "sys", symbol: "speaker.wave.2.fill", color: dim, help: "Recording system audio", priority: 2))
+        }
+        if let w = ctl.micWarning, ctl.state == .recording, !ctl.micIsOff {
+            items.append(MetaItem(id: "mic", symbol: "exclamationmark.triangle.fill", text: w, color: .orange.opacity(0.9), help: w, priority: 1))
+        }
+        if let l = live.statusText {
+            let waiting = if case .waiting = live.status { true } else { false }
+            items.append(MetaItem(id: "live", symbol: waiting ? "hourglass" : "bolt.fill", text: l, color: dim, help: l))
+        }
+        return items
     }
 
     @ViewBuilder private var content: some View {

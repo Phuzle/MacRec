@@ -45,6 +45,7 @@ import AppKit
         #expect(o["transcribe"] == .bool(true), "transcripts are on until turned off")
         #expect(o["transcribeLanguage"] == JSONValue.null, "null is Automatic")
         #expect(o["transcribeTracks"] == .string("both"))
+        #expect(o["liveCaptions"] == .bool(false), "live captions are off until turned on")
         #expect(o["recordingsFolder"] == .string("/Users/test/Movies/MacRec"))
         #expect(o["secrets"] == .object(["s3Secret": .bool(true), "driveClientSecret": .bool(false), "driveConnected": .bool(true)]))
     }
@@ -105,6 +106,9 @@ import AppKit
         var s = AppSettings(), x = Self.extras
         try SettingsMapping.apply(["transcribe": .bool(false), "transcribeLanguage": .string("de-DE"), "transcribeTracks": .string("voice")], to: &s, extras: &x)
         #expect(!s.transcribe && s.transcribeLanguage == "de-DE" && s.transcribeTracks == .voice)
+        try SettingsMapping.apply(["liveCaptions": .bool(true)], to: &s, extras: &x)
+        #expect(s.liveCaptions)
+        #expect(throws: APIError.self) { try SettingsMapping.apply(["liveCaptions": .string("on")], to: &s, extras: &x) }
         try SettingsMapping.apply(["transcribeLanguage": .null], to: &s, extras: &x)
         #expect(s.transcribeLanguage == nil)
         #expect(throws: APIError.self) { try SettingsMapping.apply(["transcribeLanguage": .string("not a tag!")], to: &s, extras: &x) }

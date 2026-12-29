@@ -47,6 +47,7 @@ final class RecorderController: ObservableObject {
     let disk = DiskWatch.shared
     private var lastDiskCheck = Date.distantPast
     let live = LiveExport.shared
+    let captions = LiveCaptions.shared
     private var lastLiveTick = Date.distantPast
     /// This recording was stopped because the disk was nearly full.
     private var stoppedForSpace = false
@@ -245,6 +246,7 @@ final class RecorderController: ObservableObject {
         lastDiskCheck = Date()
         live.begin(folder: dir, raw: rawURL, settings: settings)
         lastLiveTick = Date()
+        if LiveCaptions.available { captions.begin(dir: dir, engine: eng) }
         if case .window(let w) = source { cursor.start(windowID: w.windowID) } else { cursor.start() }
         accumulated = 0; runningSince = Date(); elapsed = 0
         state = .recording
@@ -323,6 +325,7 @@ final class RecorderController: ObservableObject {
         live.end(closed: true)
         do {
             let r = try await engineRef.stop()
+            await captions.end()   // transcript.live.json is complete before the pipeline looks at it
             cursor.stop(writeTo: Paths.recordings.appendingPathComponent(cur.folder).appendingPathComponent("cursor.json"),
                         captureRect: cur.rect, firstFrameHost: r.firstFrameHost, pauses: r.pauses)
             let title = "Recording " + DateFormatter.localizedString(from: Date(), dateStyle: .medium, timeStyle: .short)
@@ -332,7 +335,8 @@ final class RecorderController: ObservableObject {
             // Stopped for space: the export needs room too (the zoom render, the export). Without it, it waits.
             let skipExport = stoppedForSpace
                 && !disk.roomToExport(rawBytes: DiskSpace.folderBytes(rec.dir), seconds: r.duration)
-            if skipExport { rec.note = "Not exported: the disk is almost full. Free up space, then export it." + (store.s.transcribe ? " The transcript was skipped too." : "") }
+            let hasLive = FileManager.default.fileExists(atPath: TranscriptStore.liveURL(rec).path)
+            if skipExport { rec.note = "Not exported: the disk is almost full. Free up space, then export it." + (store.s.transcribe && !hasLive ? " The transcript was skipped too." : "") }
             if stoppedForSpace {
                 disk.notify("Stopped: the disk is almost full", "Your recording is saved." + (skipExport ? " It wasn't exported, for lack of space." : ""))
             }
@@ -341,6 +345,7 @@ final class RecorderController: ObservableObject {
             Pipeline.shared.afterRecording(rec.id, skipExport: skipExport)
             NotificationCenter.default.post(name: .macrecShowLibrary, object: nil)
         } catch {
+            await captions.end()
             cursor.stop(writeTo: URL(fileURLWithPath: "/dev/null"), captureRect: .zero, firstFrameHost: 0, pauses: [])
             lastError = error.localizedDescription
             teardown()

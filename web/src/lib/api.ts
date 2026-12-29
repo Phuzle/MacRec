@@ -215,6 +215,7 @@ export interface Settings {
   transcribe: boolean
   transcribeLanguage: string | null
   transcribeTracks: TranscribeTracks
+  liveCaptions: boolean // captions in the HUD while recording (macOS 26+)
   // Storage
   deleteRawAfterDays: number | null
   // App

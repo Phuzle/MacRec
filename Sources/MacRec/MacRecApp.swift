@@ -6,7 +6,7 @@ struct MacRecApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     /// Command-line dev tools run headless and exit; no menu bar item or windows for them.
-    static let isToolRun = CommandLine.arguments.contains { ["--render-zoom", "--process-test", "--upload-test", "--aec-selftest"].contains($0) }
+    static let isToolRun = CommandLine.arguments.contains { ["--render-zoom", "--process-test", "--upload-test", "--aec-selftest", "--caption-bench"].contains($0) }
 
     init() {
         // Dev tool: MacRec --render-zoom <raw.mov> <cursor.json> <out.mov> [level]
@@ -26,6 +26,10 @@ struct MacRecApp: App {
             Task { @MainActor in exit(await UploadSelfTest.run(endpoint: a[i+1], bucket: a[i+2], key: a[i+3], secret: a[i+4]) ? 0 : 1) }
         }
         if let i = a.firstIndex(of: "--aec-selftest"), a.count > i + 1 { AECSelfTest.run(dir: a[i+1]); exit(0) }
+        // Dev tool: MacRec --caption-bench <speech audio> [tracks 1|2]: live captions' CPU and delay, in real time.
+        if let i = a.firstIndex(of: "--caption-bench"), a.count > i + 1 {
+            Task { await CaptionBench.run(file: URL(fileURLWithPath: a[i+1]), tracks: a.count > i + 2 ? Int(a[i+2]) ?? 1 : 1); exit(0) }
+        }
     }
 
     var body: some Scene {

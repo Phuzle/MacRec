@@ -114,6 +114,7 @@ struct SettingsDTO: Encodable, Sendable, Equatable {
     let transcribe: Bool
     @Null var transcribeLanguage: String?
     let transcribeTracks: String
+    let liveCaptions: Bool
     // Storage
     @Null var deleteRawAfterDays: Int?
     // App
@@ -143,6 +144,7 @@ enum SettingsMapping {
             driveClientId: s.driveClientID, driveFolderId: s.driveFolderID, driveShareAnyone: s.driveShareAnyone,
             shortcutRecord: s.recordShortcut.string, shortcutPause: s.pauseShortcut.string,
             transcribe: s.transcribe, transcribeLanguage: s.transcribeLanguage, transcribeTracks: s.transcribeTracks.rawValue,
+            liveCaptions: s.liveCaptions,
             deleteRawAfterDays: s.deleteRawAfterDays,
             launchAtLogin: extras.launchAtLogin, notifyWhenDone: s.notifyWhenDone, recordingsFolder: extras.recordingsFolder,
             onboarded: s.onboarded == true, secrets: secrets)
@@ -156,7 +158,7 @@ enum SettingsMapping {
         "autoProcess", "exportProfile", "uploadDrive", "uploadS3", "autoUpload", "afterUpload", "confirmDelete",
         "copyLinkOnUpload", "copyLinkFrom", "s3Endpoint", "s3Region", "s3Bucket", "s3Prefix", "s3AccessKey", "s3PathStyle",
         "s3PublicBase", "s3PresignHours", "driveClientId", "driveFolderId", "driveShareAnyone", "shortcutRecord",
-        "shortcutPause", "transcribe", "transcribeLanguage", "transcribeTracks", "deleteRawAfterDays", "launchAtLogin", "notifyWhenDone", "recordingsFolder", "onboarded", "secrets",
+        "shortcutPause", "transcribe", "transcribeLanguage", "transcribeTracks", "liveCaptions", "deleteRawAfterDays", "launchAtLogin", "notifyWhenDone", "recordingsFolder", "onboarded", "secrets",
     ]
 
     /// Applies a PATCH body. All or nothing: the first bad key throws and nothing changes.
@@ -236,6 +238,7 @@ enum SettingsMapping {
             case "transcribeTracks":
                 guard let t = v.string.flatMap(TranscribeTracks.init(rawValue:)) else { throw bad(k, "must be \"both\", \"voice\" or \"system\"") }
                 s.transcribeTracks = t
+            case "liveCaptions": s.liveCaptions = try bool(v, k)
             case "deleteRawAfterDays": s.deleteRawAfterDays = v.isNull ? nil : try int(v, k, 1...365)
             case "launchAtLogin": x.launchAtLogin = try bool(v, k)
             case "notifyWhenDone": s.notifyWhenDone = try bool(v, k)

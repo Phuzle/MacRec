@@ -20,6 +20,8 @@ final class Pipeline: ObservableObject {
         // A recording with no audio to transcribe is skipped quietly, not marked as failed.
         let hasAudio = lib.get(id).map { !Transcriber.tracks(hasSystem: $0.hasSystem, hasMic: $0.hasMic, which: s.transcribeTracks).isEmpty } ?? false
         let transcribe = s.transcribe && Transcriber.availability == .available && hasAudio
+        // Live captions: the transcript made now replaces them; without one, they become the transcript.
+        if let r = lib.get(id), TranscriptStore.handOver(r, transcribeAfter: transcribe) == .promote { promoteLive(r) }
         guard s.autoProcess || (s.autoUpload && s.hasUploadTarget) || transcribe else { return }
         if transcribe { lib.update(id) { $0.transcript = TranscriptInfo(status: .queued, engine: "apple") } }
         run(id) { [self] in
@@ -28,6 +30,20 @@ final class Pipeline: ObservableObject {
             if transcribe, !Task.isCancelled { await doTranscribe(id) }
             // Cancel stops the whole chain: no upload after a cancelled export or transcript.
             if s.autoUpload, s.hasUploadTarget, !Task.isCancelled, lib.get(id)?.status != .failed { await doUpload(id, automatic: true) }
+        }
+    }
+
+    /// The live captions become the recording's transcript. The export, if one runs next, embeds them as it would
+    /// any transcript; with none, the caption files follow the raw capture.
+    private func promoteLive(_ r: Recording) {
+        do {
+            guard let t = try TranscriptStore.promoteLive(r) else { return }
+            lib.update(r.id) {
+                $0.transcript = TranscriptInfo(status: .done, progress: 1, languages: t.languages, segmentCount: t.segments.count, engine: t.engine)
+            }
+            if let r = lib.get(r.id) { TranscriptStore.writeSubtitleFiles(r) }
+        } catch {
+            NSLog("MacRec: couldn't keep the live captions as the transcript: \(error.localizedDescription)")
         }
     }
 
@@ -179,6 +195,13 @@ final class Pipeline: ObservableObject {
                     $0.transcript = TranscriptInfo(status: .done, progress: 1, error: "Transcribing again didn't work: \(m)",
                                                    languages: old.languages, segmentCount: old.segments.count, engine: old.engine)
                 }
+            } else if let live = try? TranscriptStore.promoteLive(r) {
+                // The live captions are better than nothing: keep them, and say why they weren't replaced.
+                lib.update(id) {
+                    $0.transcript = TranscriptInfo(status: .done, progress: 1, error: "Kept the live captions: transcribing the recording didn't work: \(m)",
+                                                   languages: live.languages, segmentCount: live.segments.count, engine: live.engine)
+                }
+                if let r = lib.get(id) { TranscriptStore.writeSubtitleFiles(r) }
             } else {
                 lib.update(id) { $0.transcript = TranscriptInfo(status: .failed, error: m, engine: "apple") }
             }
@@ -199,6 +222,7 @@ final class Pipeline: ObservableObject {
                 Task { @MainActor in Library.shared.setTranscriptProgress(id, p, status: .transcribing) }
             }
             try TranscriptStore.save(t, for: rec)
+            TranscriptStore.finalSaved(rec)
             lib.update(id) {
                 $0.transcript = TranscriptInfo(status: .done, progress: 1, languages: t.languages, segmentCount: t.segments.count, engine: t.engine)
             }

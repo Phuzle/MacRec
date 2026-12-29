@@ -122,6 +122,7 @@ struct AppSettings: Codable, Equatable {
     var transcribeOn: Bool?                   // nil = on
     var transcribeLanguage: String?           // BCP-47; nil = Automatic (the Mac's language)
     var transcribeWhich: TranscribeTracks?    // nil = both
+    var liveCaptionsOn: Bool?                 // captions in the HUD while recording (0.4); nil = off
 
     // Storage (0.3). Optional so settings saved by older builds still load.
     var deleteRawAfterDays: Int?              // delete a raw capture this many days after recording, once exported; nil = never
@@ -154,6 +155,7 @@ extension AppSettings {
     var transcribe: Bool { get { transcribeOn ?? true } set { transcribeOn = newValue } }
     var liveExport: Bool { get { liveExportOn ?? true } set { liveExportOn = newValue } }
     var transcribeTracks: TranscribeTracks { get { transcribeWhich ?? .both } set { transcribeWhich = newValue } }
+    var liveCaptions: Bool { get { liveCaptionsOn ?? false } set { liveCaptionsOn = newValue } }
 }
 
 extension AppSettings {

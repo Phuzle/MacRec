@@ -20,6 +20,21 @@ MacRec transcribes the raw recording, not the export. Each audio track is transc
 | Your microphone | **You** |
 | System audio (a call, a video) | **Others** |
 
+## Live captions
+
+MacRec can also show what's said while you record. Turn on **Live captions** in the menu, with the **CC** button in the HUD, or in Settings › Transcripts. It works during a recording too: turn it on or off at any time.
+
+- The HUD grows a strip below its controls with the last two lines. The line being spoken changes as you talk, and settles when you pause.
+- When both your microphone and the system audio are transcribed, each line says **You** or **Others**.
+- **Captions** and the chevron in the HUD's status line open or close the strip. MacRec remembers which.
+- The captions are never in the recording, like the rest of the HUD.
+- They run only while recording: not during the countdown, not while paused, and not from a muted microphone.
+- They use the language and the tracks set below. If the language's speech model isn't on your Mac yet, it downloads when you turn captions on, and the menu shows how far it is.
+
+The captions are kept in the recording's folder as `transcript.live.json` while you record. After the recording, the transcript made from the recording replaces them, as it is more accurate. With **Transcribe new recordings** off, the live captions become the recording's transcript instead, and follow the export's trim and cut silences like any transcript. If transcribing after the recording fails, MacRec keeps the live captions and says so.
+
+Live captions take little of the Mac: about 3% of one core for both tracks on an M5, also next to the [export while recording](processing.md). So they run on battery too; **Only on power** applies to the export while recording only.
+
 ## Settings
 
 In **Settings › Transcripts**:
@@ -29,6 +44,7 @@ In **Settings › Transcripts**:
 | Transcribe new recordings | On | Transcribe each recording after the export. Recordings without sound are skipped. |
 | Language | Automatic | The language spoken. **Automatic** uses your Mac's language; Apple's engine can't detect it by itself. |
 | Transcribe | Your voice and others | Which tracks: both, only your voice, or only the system audio. |
+| Live captions | Off | Show what's said in the HUD while you record. |
 
 ## On the recording's page
 
@@ -63,6 +79,7 @@ Everything sits in the recording's folder, next to `raw.mov` and `final.mp4`:
 | File | What it is |
 | --- | --- |
 | `transcript.json` | The transcript: each line's text, times, speaker and word timings. |
+| `transcript.live.json` | The live captions, while you record and until the transcript replaces them. |
 | `transcript.<language>.vtt` | Captions for the export, in WebVTT. |
 | `transcript.<language>.srt` | The same captions, in SRT. |
 

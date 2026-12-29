@@ -65,6 +65,13 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
 
     /// Whether this recording has a mic track (it can be switched or muted, not added, mid-recording).
     var hasMicTrack: Bool { wantsMic }
+    var hasSystemTrack: Bool { wantsSystem }
+
+    /// Gets each audio buffer as it's written, retimed to the raw file's time (pauses left out), on the capture queue.
+    /// Nothing comes while paused, and nothing from a muted mic. For the live captions.
+    typealias AudioTap = @Sendable (_ speaker: Transcript.Speaker, _ buffer: CMSampleBuffer) -> Void
+    private var tap: AudioTap?
+    func setAudioTap(_ t: AudioTap?) { q.async { self.tap = t } }
 
     /// Frames the writer wasn't ready for (the Mac couldn't keep up), since the start. The live export backs off
     /// when this grows.
@@ -265,16 +272,17 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                 lastVideoEnd = CMTimeAdd(out.presentationTimeStamp, CMTime(value: 1, timescale: 30))
             }
         case .audio:
-            appendAudio(sb, to: sysIn)
+            appendAudio(sb, to: sysIn, tap: .others)
         case .microphone:
             var sb = sb
-            if micMuted {
+            let muted = micMuted
+            if muted {
                 // A muted mic writes silence of the same length; if that can't be made, nothing (never the sound).
                 onMicLevel?(0)
                 guard let quiet = Self.silenced(sb) else { return }
                 sb = quiet
             } else if let onMicLevel, let pk = Self.peak(sb) { onMicLevel(pk) }
-            appendAudio(sb, to: micIn)
+            appendAudio(sb, to: micIn, tap: muted ? nil : .you)
             if cleanIn != nil, let cleaned = cleaner.process(sb) { appendAudio(cleaned, to: cleanIn) }
         @unknown default: break
         }
@@ -323,22 +331,29 @@ final class RecordingEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         return pk
     }
 
-    private func appendAudio(_ sb: CMSampleBuffer, to input: AVAssetWriterInput?) {
+    private func appendAudio(_ sb: CMSampleBuffer, to input: AVAssetWriterInput?, tap speaker: Transcript.Speaker? = nil) {
         guard sessionStarted, let input, let start = startPTS, sb.presentationTimeStamp >= start,
-              CMSampleBufferDataIsReady(sb), let out = retimed(sb), input.isReadyForMoreMediaData else { return }
+              CMSampleBufferDataIsReady(sb), let out = retimed(sb) else { return }
+        if let speaker, let tap { tap(speaker, out) }
+        guard input.isReadyForMoreMediaData else { return }
         input.append(out)
+    }
+
+    /// A capture time (host clock) in the raw file's time: from the first frame, with the pauses so far taken out.
+    /// The file and the live captions both use it, so caption times are raw-recording times.
+    static func fileTime(_ t: CMTime, start: CMTime, paused: CMTime) -> CMTime {
+        CMTimeSubtract(t, CMTimeAdd(start, paused))
     }
 
     private func retimed(_ sb: CMSampleBuffer) -> CMSampleBuffer? {
         guard let start = startPTS else { return nil }
-        let offset = CMTimeAdd(start, totalPaused)
         var count: CMItemCount = 0
         CMSampleBufferGetSampleTimingInfoArray(sb, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count)
         var infos = [CMSampleTimingInfo](repeating: CMSampleTimingInfo(), count: count)
         CMSampleBufferGetSampleTimingInfoArray(sb, entryCount: count, arrayToFill: &infos, entriesNeededOut: &count)
         for i in 0..<count {
-            infos[i].presentationTimeStamp = CMTimeSubtract(infos[i].presentationTimeStamp, offset)
-            if infos[i].decodeTimeStamp.isValid { infos[i].decodeTimeStamp = CMTimeSubtract(infos[i].decodeTimeStamp, offset) }
+            infos[i].presentationTimeStamp = Self.fileTime(infos[i].presentationTimeStamp, start: start, paused: totalPaused)
+            if infos[i].decodeTimeStamp.isValid { infos[i].decodeTimeStamp = Self.fileTime(infos[i].decodeTimeStamp, start: start, paused: totalPaused) }
         }
         var out: CMSampleBuffer?
         CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sb, sampleTimingEntryCount: count,

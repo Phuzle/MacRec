@@ -712,14 +712,14 @@ function TranscriptsSection({ s, patch }: P) {
                 : "macOS downloads its speech model the first time."
               : "Apple's speech engine doesn't know this language."
           }
-          disabled={!s.transcribe}
+          disabled={!s.transcribe && !s.liveCaptions}
         >
           <Select
             value={s.transcribeLanguage ?? "auto"}
             onValueChange={(v) =>
               patch({ transcribeLanguage: v === "auto" ? null : v })
             }
-            disabled={!s.transcribe}
+            disabled={!s.transcribe && !s.liveCaptions}
           >
             <SelectTrigger aria-label="Language" className="w-64">
               <SelectValue />
@@ -739,7 +739,7 @@ function TranscriptsSection({ s, patch }: P) {
         <Row
           label="Transcribe"
           description="Your voice is the microphone; others are the system audio, as in a call."
-          disabled={!s.transcribe}
+          disabled={!s.transcribe && !s.liveCaptions}
         >
           <Choice
             label="Transcribe"
@@ -752,6 +752,15 @@ function TranscriptsSection({ s, patch }: P) {
             ]}
           />
         </Row>
+      </Section>
+      <Section title="While recording">
+        <Toggle
+          s={s}
+          patch={patch}
+          k="liveCaptions"
+          label="Live captions"
+          description="Shows what's said in the recording controls, as it's said. They're never in the video. Uses the language and tracks above; also in the menu and the controls, during a recording too."
+        />
       </Section>
       <Section title="Privacy">
         <p className="py-3 text-muted-foreground">

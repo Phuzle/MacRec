@@ -13,10 +13,10 @@ From the top:
 
 - **MacRec** and what it is doing: **Ready** (with the countdown, if you have one), **Starting in 3…**, **Recording**, **Paused** or **Saving…**. The buttons on the right open the [library](library.md) (**⌘O**) and [Settings](settings.md) (**⌘,**); **⋯** has **Setup steps…** and **Quit MacRec**.
 - **Display**, **Window** and **Region** (**⌘1**, **⌘2**, **⌘3**): what to record. Below them, pick the display or the window. For a region, it shows the last area you picked; **Pick again** forgets it.
-- **Microphone**, **System audio** and **Camera bubble**.
+- **Microphone**, **Live captions** (macOS 26 or newer), **System audio** and **Camera bubble**.
 - The record button, which says what it records and shows your record shortcut. In Window mode it says **Choose a window first** until you pick one.
 
-While MacRec counts down, the panel shows the countdown and **Cancel**. While it records, it shows the time, pause or resume, and **Stop**. You can switch the microphone and the camera bubble during a recording, from the panel or the HUD. The display and system audio stay as they were when you started.
+While MacRec counts down, the panel shows the countdown and **Cancel**. While it records, it shows the time, pause or resume, and **Stop**. You can switch the microphone, live captions and the camera bubble during a recording, from the panel or the HUD. The display and system audio stay as they were when you started.
 
 ### The right-click menu
 
@@ -102,14 +102,16 @@ While you record, a small bar floats on the screen with:
 - a red dot (orange while paused) and the time
 - your mic level
 - the microphone and camera buttons, which switch them during the recording. A slashed icon means it's off; hover over a button to see which device is in use.
+- on macOS 26 or newer, the **CC** button, which turns [live captions](transcripts.md#live-captions) on or off.
 - pause or resume, and stop
 - a status line under these, only when there's something to show:
   - a speaker icon while system audio is recorded;
   - a warning sign with the reason when the mic has been silent for 10 seconds or is clipping;
   - how the export while recording is doing;
-  - how much recording time is left when the disk is low.
+  - how much recording time is left when the disk is low;
+  - with live captions on, **Captions** and a chevron, which open or close the caption strip below the controls.
 
-The HUD is never in the recording. It starts at the top of the screen, just below the menu bar. Drag it where you want it, and MacRec remembers the place. It stays clear of the menu bar and the Dock.
+The HUD is never in the recording, and neither are its captions. It starts at the top of the screen, just below the menu bar. Drag it where you want it, and MacRec remembers the place. It stays clear of the menu bar and the Dock, also when the caption strip opens: it grows downwards, or moves up when there's no room.
 
 While you record, the web UI also shows a bar at the top of every page, with the time and pause, resume and stop.
 

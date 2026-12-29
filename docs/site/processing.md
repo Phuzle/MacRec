@@ -57,12 +57,14 @@ When both tracks are there, the system audio is turned down while you speak, so 
 
 ## RNNoise (experimental)
 
-RNNoise is a stronger noise filter for speech. MacRec includes a model for it, but it is **off by default**: with some recordings it makes ffmpeg fail with an error like `Input contains (near) NaN/+-Inf`.
+RNNoise is a stronger noise filter for speech. MacRec includes a model for it. It is **off by default** while it's experimental.
+
+Earlier versions often failed with RNNoise on, with an error like `Input contains (near) NaN/+-Inf`. The cause was ffmpeg's RNNoise filter: it outputs invalid audio for the last 10 ms of a recording that doesn't end exactly on one of its 10 ms blocks. MacRec now replaces that invalid audio with silence right after the filter.
 
 To try it, turn on **RNNoise (experimental)** in [Settings › Audio](settings.md#audio). It needs **Clean up my voice** on.
 
 - MacRec uses the model it ships with. To use another one, set **RNNoise model** to the path of an `.rnnn` file.
-- If the export fails with RNNoise and the log mentions `NaN`, MacRec exports the recording again once without it, and adds the note "RNNoise skipped: it produced invalid audio".
+- If an export still fails with RNNoise and the log mentions `NaN`, MacRec stops it at once and exports the recording again without it, and adds the note "RNNoise skipped: it produced invalid audio".
 - On a failed recording, **Retry without RNNoise** exports it once with RNNoise off, whatever the setting says.
 
 ## Loudness and silence

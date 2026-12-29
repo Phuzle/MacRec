@@ -88,6 +88,14 @@ import Testing
         #expect(!g.graph.contains("[0:v"), "without silence trim the video isn't in the graph")
     }
 
+    @Test func rnnoiseIsFollowedByTheNaNGuard() throws {
+        let model = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Resources/rnnoise/sh.rnnn").path
+        let s = Self.settings { $0.cleanAudio = true; $0.rnnoiseEnabled = true; $0.rnnoiseModelPath = model }
+        let g = try #require(Processor.filterGraph(hasSystem: true, hasMic: true, s: s))
+        #expect(g.graph.contains("adeclick,arnndn=m=\(Processor.filterValue(model)),\(Processor.dropNaN),afftdn"))
+    }
+
     @Test func oneSourceAndEchoCancelledMic() throws {
         let g = try #require(Processor.filterGraph(hasSystem: false, hasMic: true, s: Self.settings { $0.normalizeLoudness = false }))
         #expect(g.graph.hasPrefix("[0:a:0]"))

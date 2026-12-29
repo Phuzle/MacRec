@@ -85,7 +85,7 @@ struct AppSettings: Codable, Equatable {
     @DefaultFalse var liveExportOnlyOnPower = false   // live export waits while on battery
     var exportProfile: ExportProfile = .share
     var rnnoiseModelPath = ""   // optional .rnnn model for ffmpeg arnndn; blank = the bundled sh.rnnn
-    @DefaultFalse var rnnoiseEnabled = false   // "RNNoise (experimental)": arnndn can produce NaN audio, so off by default
+    @DefaultFalse var rnnoiseEnabled = false   // "RNNoise (experimental)": off by default; arnndn's NaN output is guarded (Processor.dropNaN)
 
     // Upload
     var autoUpload = false

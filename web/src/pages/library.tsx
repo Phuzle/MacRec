@@ -8,7 +8,6 @@ import {
 } from "lucide-react"
 
 import { DeleteDialog } from "@/components/delete-dialog"
-import { LatestRecording } from "@/components/latest-recording"
 import { RecordingCard, type CardActions } from "@/components/recording-card"
 import { RecordingList } from "@/components/recording-row"
 import {
@@ -84,20 +83,9 @@ export function LibraryPage() {
   const said = useTranscriptSearch(deferred)
   const n = items ? counts(items) : undefined
   const shown = items ? visible(items, filter, deferred, said) : undefined
-  const latest =
-    items && filter === "all" && !deferred.trim()
-      ? [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
-      : undefined
 
   return (
     <>
-      {latest && (
-        <LatestRecording
-          recording={latest}
-          actions={cardActions}
-          canUpload={canUpload}
-        />
-      )}
       <h1 className="sr-only">Library</h1>
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="mr-1 text-lg font-semibold tracking-tight">

@@ -25,6 +25,7 @@ import { Facts, PageHeader } from "@/components/page"
 import { StatusChip } from "@/components/status-chip"
 import { TranscriptPanel } from "@/components/transcript-panel"
 import { TrimEditor } from "@/components/trim-editor"
+import { VideoPlayer } from "@/components/video-player"
 import { useBusy } from "@/lib/busy"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -427,14 +428,13 @@ function RecordingView({
       <div className="flex flex-col gap-3">
         <div className="media-ground relative mx-auto aspect-video w-full max-w-[calc(58svh*16/9)] overflow-hidden rounded-xl ring-1 ring-border">
           {src ? (
-            <video
+            <VideoPlayer
               ref={video}
               key={src}
               src={src}
-              controls
               preload="metadata"
               poster={r.media.thumb ?? undefined}
-              className="size-full"
+              hasCaptions={!!captions}
               onLoadedMetadata={(e) => {
                 const d = e.currentTarget.duration
                 if (Number.isFinite(d) && d > 0) setVideoDuration(d)
@@ -470,7 +470,7 @@ function RecordingView({
                   src={captions}
                 />
               )}
-            </video>
+            </VideoPlayer>
           ) : (
             <div className="flex size-full items-center justify-center text-white/60">
               Nothing to play on this Mac.

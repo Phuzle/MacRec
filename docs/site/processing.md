@@ -106,7 +106,7 @@ The HUD and the web UI say **Exporting as you go**, or **Export waiting** and wh
 
 With **Trim long silences** on, the pauses are cut from the pieces without encoding them again: inside each part that's kept, the video is copied in 2-second blocks, and only the frames at its two edges (under 2 seconds each) are encoded again, from the raw capture. The cuts are exact to the frame, the sound is cut to the same frames, and the captions move with them.
 
-This pays off when the kept parts are long enough to hold whole blocks. When most of what's kept would be encoded again anyway (many short parts), at least two thirds of it, a full export is as fast, so MacRec does that instead, and doesn't finish the pieces.
+This pays off when the kept parts are long enough to hold whole blocks. With many short parts, most of what's kept would be encoded again anyway. When less than a third of it could be copied, a full export is just as fast, so MacRec does that instead and doesn't finish the pieces.
 
 MacRec exports the usual way, from the whole recording, when the pieces can't be used: when you changed the export settings while recording, a piece is missing, the recording was recovered after a crash, the cuts wouldn't save time, or they didn't work out. `process.log` says why. Exporting again later, with another profile or a trim, always starts from the raw capture. The pieces are deleted after the export.
 

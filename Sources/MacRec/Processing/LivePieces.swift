@@ -15,8 +15,9 @@ enum LivePieces {
     static let maxPiece: Double = 60
     /// How far behind the writer the pieces stay: one 10 s fragment that may not be on disk yet, plus a little.
     static let behind: Double = 12
-    /// Each piece is decoded from this much earlier, so its first frames are picked as in one run over everything.
-    static let preroll: Double = 2
+    /// How much earlier than its start a piece seeks. 0: the seek lands on the keyframe at or before the start (not an
+    /// accurate seek), which already holds the frame on screen there; tests compare frames with one run.
+    static let preroll: Double = 0
 
     struct Piece: Codable, Equatable, Sendable {
         var file: String
@@ -36,12 +37,11 @@ enum LivePieces {
     // MARK: When
 
     /// Why the live export can't be used for these settings, or nil when it can. Auto-zoom renders the whole video
-    /// after recording, and silence cuts need the whole recording first; both come later in the plan.
+    /// after recording (later in the plan). Trims and silence cuts are made on the pieces afterwards (SmartCut).
     static func notUsed(_ s: AppSettings) -> String? {
         if !s.liveExport { return "Export while recording is off" }
         if !s.autoProcess { return "Export automatically is off" }
         if s.autoZoom { return "Auto-zoom is on: it renders the video after recording" }
-        if s.trimSilence { return "Trim long silences is on: it needs the whole recording first" }
         return nil
     }
 
@@ -87,8 +87,11 @@ enum LivePieces {
         var vf = ["fps=\(fps):start_time=0", "trim=start_pts=\(first):end_pts=\(first + n)", "setpts=PTS-STARTPTS"]
         vf.append(Processor.videoFilter(s.exportProfile) ?? "format=yuv420p")
         if pad { vf.append("tpad=stop_mode=clone:stop=-1") }
-        let enc = (codec ?? Processor.videoCodecArgs(s.exportProfile, hardware: s.hardwareEncode))
+        var enc = (codec ?? Processor.videoCodecArgs(s.exportProfile, hardware: s.hardwareEncode))
             .filter { $0 != "-movflags" && $0 != "+faststart" }
+        // x265 starts open GOPs at its keyframes by default: their first frames refer to the block before, so a block
+        // copied from a keyframe (SmartCut) couldn't be decoded. x264 and the media engine close them already.
+        if enc.contains("libx265") { enc += ["-x265-params", "open-gop=0"] }
         return ["-y", "-hide_banner", "-loglevel", "error", "-nostdin", "-nostats", "-progress", "pipe:1",
                 "-noaccurate_seek", "-ss", fmt(from), "-copyts", "-i", raw.path,
                 "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", vf.joined(separator: ","), "-frames:v", String(n)]
@@ -135,8 +138,6 @@ enum LivePieces {
         guard let m else { return "no pieces were made while recording" }
         if !m.closed { return "the recording didn't end normally" }
         if zooms { return "auto-zoom is on" }
-        if s.trimSilence { return "silences are cut" }
-        if (rec.trimStart ?? 0) > 0 || (rec.trimEnd.map { $0 > 0 && $0 < rec.duration } ?? false) { return "the recording is trimmed" }
         if m.key != key(s) { return "the export settings changed since the recording" }
         var t = 0.0
         for p in m.pieces {

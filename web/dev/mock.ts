@@ -462,8 +462,7 @@ function startRecording(mode: CaptureMode) {
       const elapsed = state.recorder.elapsed + 1
       // Export while recording: pieces up to 12 s behind, on 2 s steps.
       const s = state.settings
-      const live =
-        s.liveExport && s.autoProcess && !s.autoZoom && !s.trimSilence
+      const live = s.liveExport && s.autoProcess && !s.autoZoom
       setRecorder({
         elapsed,
         elapsedText: elapsedText(elapsed),

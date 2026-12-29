@@ -104,9 +104,13 @@ It works only when the Mac has room for it. A piece waits while any of these is 
 
 The HUD and the web UI say **Exporting as you go**, or **Export waiting** and why.
 
-MacRec exports the usual way, from the whole recording, when the pieces can't be used: when you changed the export settings while recording, a piece is missing, the recording was recovered after a crash, or it was trimmed. Exporting again later, with another profile or a trim, always starts from the raw capture. The pieces are deleted after the export.
+With **Trim long silences** on, the pauses are cut from the pieces without encoding them again: inside each part that's kept, the video is copied in 2-second blocks, and only the frames at its two edges (under 2 seconds each) are encoded again, from the raw capture. The cuts are exact to the frame, the sound is cut to the same frames, and the captions move with them.
 
-For now it isn't used with **Auto-zoom** or **Trim long silences** on, which both need the whole recording.
+This pays off when the kept parts are long enough to hold whole blocks. When most of what's kept would be encoded again anyway (many short parts), at least two thirds of it, a full export is as fast, so MacRec does that instead, and doesn't finish the pieces.
+
+MacRec exports the usual way, from the whole recording, when the pieces can't be used: when you changed the export settings while recording, a piece is missing, the recording was recovered after a crash, the cuts wouldn't save time, or they didn't work out. `process.log` says why. Exporting again later, with another profile or a trim, always starts from the raw capture. The pieces are deleted after the export.
+
+For now it isn't used with **Auto-zoom** on, which renders the whole video after recording.
 
 ## Trim
 

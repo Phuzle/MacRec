@@ -183,7 +183,7 @@ interface Settings {
   normalizeLoudness: boolean;
   trimSilence: boolean;
   hardwareEncode: boolean;       // Share and Web with VideoToolbox (h264_videotoolbox) instead of x264; default false
-  liveExport: boolean;           // encode the video while recording (not yet with autoZoom or trimSilence); default true
+  liveExport: boolean;           // encode the video while recording (not yet with autoZoom); default true
   liveExportOnlyOnPower: boolean; // live export waits on battery; default false
   mixToSingleTrack: boolean;
   // Auto-zoom

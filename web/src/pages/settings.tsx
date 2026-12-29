@@ -601,8 +601,8 @@ function ExportSection({ s, patch }: P) {
           k="liveExport"
           label="Export while recording"
           description={
-            s.autoZoom || s.trimSilence
-              ? "Encodes the video as you record, when the Mac has room for it, so the export after you stop takes seconds. Not used yet with auto-zoom or Trim long silences on."
+            s.autoZoom
+              ? "Encodes the video as you record, when the Mac has room for it, so the export after you stop takes seconds. Not used yet with auto-zoom on."
               : "Encodes the video as you record, when the Mac has room for it, so the export after you stop takes seconds."
           }
           disabled={!s.autoProcess}

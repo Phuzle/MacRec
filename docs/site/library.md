@@ -9,7 +9,7 @@ The library is the home page of MacRec's web UI. Open it with **Open MacRec** in
 | --- | --- |
 | ![The library](images/library-light.png) | ![The library in dark mode](images/library-dark.png) |
 
-The sidebar has the library, **Setup** (the Welcome page) and the Settings sections. At the bottom it shows whether the page is connected to MacRec, and a menu to choose a light or dark theme, or to follow the Mac.
+The header at the top has **Library** and **Settings**, how much storage your recordings use, whether the page is connected to MacRec, a menu to choose a light or dark theme (or follow the Mac) and open the setup steps, and **Record**.
 
 ## Signing in
 
@@ -19,7 +19,7 @@ Only this Mac can reach the web UI: MacRec listens on `127.0.0.1` and nowhere el
 
 ## Find a recording
 
-Recordings are listed newest first, as cards with a thumbnail, title, length, date and status. A small icon shows whether a recording has mic and system audio.
+Recordings are listed newest first, so the latest is at the top, as cards with a thumbnail, title, length, date and status. A small icon shows whether a recording has mic and system audio.
 
 - **Filters**: All, Starred, Uploaded and Failed, each with a count.
 - **Search**: type words from the title, the notes or the date, such as `2026-12`. Press **/** to jump to the search box, and **Esc** to clear it.
@@ -66,7 +66,23 @@ Click a card to open its page.
 
 - **Title**: click it to rename the recording. Press Return to save, or Esc to keep the old name. Uploads made after that use the new name.
 - **Copy link** and **Show in Finder**, as on the card. The **⋯** menu has the rest: **Download to this Mac**, **Delete the uploaded copies**, **Show the processing log** and **Delete…**.
-- **Player**: plays the export. When the raw recording is also on this Mac, switch between **Export** and **Original capture** under the player.
+- **Player**: plays the export. Click the play button in the middle to start. The bar at the bottom has play and pause, back and forward 10 seconds, volume, the time, a seek bar, the speed (0.25× to 2×), captions when there's a transcript, and full screen. It hides while playing until you move the pointer. When the raw recording is also on this Mac, switch between **Export** and **Original capture** under the player.
+
+  The keys work as on YouTube, anywhere on the page unless you're typing or another control has the focus:
+
+  | Key | Does |
+  | --- | --- |
+  | **Space** or **K** | Play or pause |
+  | **J** / **L** | Back / forward 10 seconds |
+  | **←** / **→** | Back / forward 5 seconds |
+  | **↑** / **↓** | Volume up / down |
+  | **0**–**9** | Jump to 0%–90% of the video |
+  | **Home** / **End** | Jump to the start / end |
+  | **,** / **.** | One frame back / forward, while paused |
+  | **<** / **>** | Slower / faster |
+  | **M** | Mute |
+  | **C** | Captions on or off |
+  | **F** | Full screen |
 - **Trim**: drag the two handles to cut the start and the end. **Play selection** plays what is left. Then click **Save trim**, or **Save and export again**. The next export applies the trim. The raw recording is not changed, so you can trim again later, or click **Keep all**.
 - **Export**: choose a profile, Share, Web or Archive, and click **Export** or **Export again**. See [Export profiles](processing.md#export-profiles).
 - **Uploads**: each destination, with its link, a button to copy it and one to open it. **Upload** sends it to every destination; a destination without a link has its own upload button.

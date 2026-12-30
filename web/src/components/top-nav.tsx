@@ -1,12 +1,10 @@
 import {
   CircleIcon,
   ClapperboardIcon,
-  CloudUploadIcon,
   HardDriveIcon,
   MoonIcon,
   SettingsIcon,
   SparklesIcon,
-  StarIcon,
   SunIcon,
   SunMoonIcon,
 } from "lucide-react"
@@ -34,14 +32,13 @@ import { api } from "@/lib/api"
 import { run } from "@/lib/actions"
 import { bytes, shortcutKeys } from "@/lib/format"
 import { isLive } from "@/lib/live"
-import { asFilter } from "@/lib/library"
-import { Link, navigate, useSearchParam, type Route } from "@/lib/router"
+import { Link, navigate, type Route } from "@/lib/router"
 import { useFetch } from "@/lib/use-fetch"
 import { useLive } from "@/lib/use-live"
 import { cn } from "@/lib/utils"
 
 type Item = {
-  id: "library" | "starred" | "uploaded" | "settings"
+  id: "library" | "settings"
   label: string
   href: string
   icon: React.ComponentType<{ className?: string }>
@@ -49,13 +46,6 @@ type Item = {
 
 const items: Item[] = [
   { id: "library", label: "Library", href: "/", icon: ClapperboardIcon },
-  { id: "starred", label: "Starred", href: "/?filter=starred", icon: StarIcon },
-  {
-    id: "uploaded",
-    label: "Uploaded",
-    href: "/?filter=uploaded",
-    icon: CloudUploadIcon,
-  },
   {
     id: "settings",
     label: "Settings",
@@ -68,19 +58,13 @@ const items: Item[] = [
 // Record. It replaces the side panel, which was mostly empty.
 export function TopNav({ route }: { route: Route }) {
   const { recorder, settings, connection } = useLive()
-  const filter = asFilter(useSearchParam("filter"))
+  // Starred, Uploaded and Failed are the library's own filters, below.
   const current: Item["id"] | null =
     route.page === "settings"
       ? "settings"
-      : route.page === "library"
-        ? filter === "starred"
-          ? "starred"
-          : filter === "uploaded"
-            ? "uploaded"
-            : "library"
-        : route.page === "recording"
-          ? "library"
-          : null
+      : route.page === "library" || route.page === "recording"
+        ? "library"
+        : null
   const idle = !isLive(recorder)
   return (
     <header className="sticky top-3 z-30 flex flex-wrap items-center gap-2 rounded-2xl py-1.5 pr-1.5 pl-2.5 glass-bar">

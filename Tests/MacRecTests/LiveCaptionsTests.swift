@@ -114,6 +114,35 @@ import AppKit
         #expect(TranscriptStore.handOver(r, transcribeAfter: false) == .none)
     }
 
+    /// The transcript after the recording wasn't made (it failed, or was cancelled with the export before it ran):
+    /// the live captions become the transcript, so what was heard isn't left unused in transcript.live.json.
+    @Test func whenNoTranscriptIsMadeTheLiveCaptionsAreKept() throws {
+        let (r, dir) = try Self.recording(); defer { try? FileManager.default.removeItem(at: dir) }
+        try TranscriptStore.saveLive(Self.live([(1, 2, "heard live")]), dir: dir)
+        #expect(TranscriptStore.handOver(r, transcribeAfter: true) == .waitForFinal)
+        guard case .live(let t) = TranscriptStore.fallback(r) else { Issue.record("expected the live captions"); return }
+        #expect(t.segments.map(\.text) == ["heard live"])
+        #expect(TranscriptStore.load(r) == t)
+        #expect(TranscriptStore.loadLive(r) == nil)
+    }
+
+    @Test func whenNoTranscriptIsMadeAnEarlierOneStays() throws {
+        let (r, dir) = try Self.recording(); defer { try? FileManager.default.removeItem(at: dir) }
+        try TranscriptStore.save(Self.live([(0, 1, "edited")]), for: r)
+        try TranscriptStore.saveLive(Self.live([(0, 1, "live")]), dir: dir)
+        guard case .earlier(let t) = TranscriptStore.fallback(r) else { Issue.record("expected the earlier transcript"); return }
+        #expect(t.segments.map(\.text) == ["edited"])
+        #expect(TranscriptStore.load(r)?.segments.first?.text == "edited", "live captions never replace a transcript")
+    }
+
+    @Test func whenNoTranscriptIsMadeAndNothingWasHeardThereIsNoFallback() throws {
+        let (r, dir) = try Self.recording(); defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(TranscriptStore.fallback(r) == .none)
+        try TranscriptStore.saveLive(Self.live([]), dir: dir)
+        #expect(TranscriptStore.fallback(r) == .none)
+        #expect(!FileManager.default.fileExists(atPath: TranscriptStore.jsonURL(r).path))
+    }
+
     @Test func emptyLiveCaptionsAreDroppedNotPromoted() throws {
         let (r, dir) = try Self.recording(); defer { try? FileManager.default.removeItem(at: dir) }
         try TranscriptStore.saveLive(Self.live([]), dir: dir)

@@ -98,6 +98,21 @@ extension TranscriptStore {
         return live
     }
 
+    /// What stands in for a transcript that wasn't made (it failed, or was cancelled with the export before it ran).
+    enum Fallback: Equatable {
+        case earlier(Transcript)   // the recording already had one: it stays
+        case live(Transcript)      // the live captions, now `transcript.json`
+        case none
+    }
+
+    /// The transcript the recording already has, or else the live captions, promoted. Never both: live captions
+    /// don't replace a transcript.
+    static func fallback(_ r: Recording) -> Fallback {
+        if let old = load(r) { return .earlier(old) }
+        if let live = try? promoteLive(r) { return .live(live) }
+        return .none
+    }
+
     /// The transcript made after the recording was saved: the live one is no longer needed.
     static func finalSaved(_ r: Recording) {
         try? FileManager.default.removeItem(at: liveURL(r))

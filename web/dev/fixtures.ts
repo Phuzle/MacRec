@@ -319,6 +319,7 @@ export function defaultSettings(): Settings {
     transcribe: true,
     transcribeLanguage: null,
     transcribeTracks: "both",
+    liveCaptions: false,
     deleteRawAfterDays: null,
     launchAtLogin: true,
     notifyWhenDone: true,

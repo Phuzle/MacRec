@@ -151,6 +151,7 @@ struct MenuPanelView: View {
     @ObservedObject private var store = SettingsStore.shared
     @ObservedObject private var catalog = RecorderController.shared.catalog
     @ObservedObject private var disk = DiskWatch.shared
+    @ObservedObject private var captions = LiveCaptions.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -391,6 +392,10 @@ struct MenuPanelView: View {
             } trailing: {
                 if ctl.state == .recording && !micOff { LevelBars(level: ctl.micLevel) }
             }
+            if LiveCaptions.available {
+                Divider().overlay(Color.white.opacity(0.06))
+                captionsRow
+            }
             Divider().overlay(Color.white.opacity(0.06))
             HStack(spacing: 10) {
                 Image(systemName: "speaker.wave.2").font(.system(size: 13)).frame(width: 18)
@@ -406,6 +411,35 @@ struct MenuPanelView: View {
             } trailing: { EmptyView() }
         }
         .well(radius: 12)
+    }
+
+    /// Live captions in the HUD; can be switched mid-recording. Says when the speech model is downloading, before the
+    /// recording rather than during it.
+    private var captionsRow: some View {
+        let on = store.s.liveCaptions
+        return HStack(spacing: 10) {
+            Image(systemName: on ? "captions.bubble.fill" : "captions.bubble").font(.system(size: 13)).frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Live captions").font(.system(size: 12.5))
+                Text(captionsDetail(on)).font(.system(size: 11.5)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Toggle("Live captions", isOn: Binding(get: { store.s.liveCaptions }, set: { captions.setOn($0) }))
+                .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(Theme.ember)
+        }
+        .padding(.horizontal, 12).frame(height: 46)
+        .onAppear { if on, case .unknown = captions.model { captions.prepare() } }
+    }
+
+    private func captionsDetail(_ on: Bool) -> String {
+        guard on else { return "Off" }
+        switch captions.model {
+        case .downloading(let p): return "Downloading the speech model… \(Int((p * 100).rounded()))%"
+        case .checking: return "Checking the speech model…"
+        case .failed(let why): return why
+        case .ready(let l): return "In the HUD, never in the video · \(Locale.current.localizedString(forIdentifier: l) ?? l)"
+        case .unknown: return "In the HUD, never in the video"
+        }
     }
 
     private func inputRow<T: View>(_ symbol: String, _ title: String, _ value: String, action: @escaping () -> Void,

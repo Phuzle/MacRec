@@ -90,14 +90,18 @@ type TranscriptStatus = "queued" | "downloading" | "transcribing" | "done" | "fa
 interface TranscriptInfo {
   status: TranscriptStatus;    // "downloading": macOS is fetching the language's speech model
   progress: number;            // 0...1 while downloading or transcribing
-  error: string | null;        // why it failed. Also set with "done": the subtitles couldn't go into the export, or
-                               // transcribing again failed (the earlier transcript stays in use)
+  error: string | null;        // why it failed. Also set with "done": the subtitles couldn't go into the export,
+                               // transcribing again failed (the earlier transcript stays in use), or transcribing
+                               // after the recording failed and the live captions were kept instead
   languages: string[];         // BCP-47, e.g. ["en-US"]
   segmentCount: number;
   engine: string | null;       // "apple"
 }
 
 // transcript.json, as sent. Times are seconds of the raw capture (not the export).
+// Live captions are saved while recording as transcript.live.json, in the same format (model "SpeechTranscriber
+// (live)"). After the recording, the transcript made from the raw capture replaces it; with transcribe off (or if
+// that fails), it becomes transcript.json. The API only ever serves transcript.json.
 interface Transcript {
   engine: string;
   model: string | null;
@@ -220,7 +224,9 @@ interface Settings {
   // Transcripts (macOS 26+; ignored before)
   transcribe: boolean;           // transcribe new recordings after export; default true
   transcribeLanguage: string | null;   // BCP-47; null = Automatic (the Mac's language)
-  transcribeTracks: "both" | "voice" | "system";
+  transcribeTracks: "both" | "voice" | "system";   // also which tracks the live captions hear
+  liveCaptions: boolean;         // captions in the HUD while recording, in transcribeLanguage; default false. Takes
+                                 // effect at once, also mid-recording. Saved as transcript.live.json (see Transcript)
   // Storage
   deleteRawAfterDays: number | null;   // 1...365: delete a raw capture that many days after recording, once exported; null = never (default)
   // App

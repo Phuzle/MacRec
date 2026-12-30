@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Combine
 // AVCaptureSession predates Sendable; Apple documents starting and stopping it off the main thread.
 @preconcurrency import AVFoundation
 
@@ -71,16 +72,24 @@ enum RegionSelector {
 
 /// The floating recording controls. Drag them anywhere outside the menu bar; shrink them to a dot, which docks to
 /// the nearest side of the screen and opens again on a click. Both remember where they were left, per Mac (and per
-/// `MACREC_PROFILE`), and whether the dot was chosen.
+/// `MACREC_PROFILE`), and whether the dot was chosen. With live captions on, a chevron grows the controls into a
+/// caption strip below them; the top edge stays put, and the whole of it stays clear of the menu bar and Dock.
 @MainActor
 final class HUDPanel: NSObject, NSWindowDelegate {
-    static let size = NSSize(width: 520, height: 64)
+    /// The controls alone. On macOS 26 a little wider, for the CC button.
+    static let size = NSSize(width: LiveCaptions.available ? 556 : 520, height: 64)
+    /// The caption strip's height, under the controls.
+    static let stripHeight: CGFloat = 50
     static let dotSize = NSSize(width: 46, height: 46)
     private static let originKey = "macrec.hudOrigin", dotOriginKey = "macrec.hudDotOrigin", dotKey = "macrec.hudDot"
     private var panel: NSPanel?
     private var saveWork: DispatchWorkItem?
     private weak var ctl: RecorderController?
     private(set) var isDot = false
+    private var stripWatch: AnyCancellable?
+    /// The caption strip is showing: captions on, the strip open, while recording or paused.
+    private var stripShown = false
+    private var height: CGFloat { stripShown ? Self.size.height + Self.stripHeight : Self.size.height }
 
     func show(_ ctl: RecorderController) {
         self.ctl = ctl
@@ -95,12 +104,41 @@ final class HUDPanel: NSObject, NSWindowDelegate {
             p.delegate = self
             panel = p
             isDot = Profile.defaults.bool(forKey: Self.dotKey)
+            stripShown = Self.wantsStrip(on: SettingsStore.shared.s.liveCaptions, open: LiveCaptions.shared.expanded, state: ctl.state)
             layout()
+            watchStrip(ctl)
         }
         panel?.orderFrontRegardless()
     }
 
+    static func wantsStrip(on: Bool, open: Bool, state: RecorderController.State) -> Bool {
+        LiveCaptions.available && on && open && (state == .recording || state == .paused)
+    }
+
+    /// Grows or shrinks the panel as the strip comes and goes. The values come before they're stored ($ publishers
+    /// send on willSet), so they're used as given.
+    private func watchStrip(_ ctl: RecorderController) {
+        stripWatch = Publishers.CombineLatest3(SettingsStore.shared.$s.map(\.liveCaptions).removeDuplicates(),
+                                               LiveCaptions.shared.$expanded.removeDuplicates(), ctl.$state.removeDuplicates())
+            .map { Self.wantsStrip(on: $0, open: $1, state: $2) }
+            .removeDuplicates()
+            .sink { [weak self] shown in self?.setStrip(shown) }
+    }
+
+    private func setStrip(_ shown: Bool) {
+        guard shown != stripShown else { return }
+        stripShown = shown
+        guard let p = panel, !isDot else { return }
+        saveWork?.cancel(); saveWork = nil
+        let f = p.frame
+        let target = NSRect(x: f.minX, y: f.maxY - height, width: Self.size.width, height: height)
+        let o = Self.clamped(target)
+        p.setFrame(NSRect(origin: o, size: target.size), display: true, animate: true)
+        saveOrigin(o, height: target.height)
+    }
+
     func hide() {
+        stripWatch = nil
         saveWork?.cancel(); saveWork = nil
         panel?.orderOut(nil); panel?.delegate = nil; panel = nil
     }
@@ -121,7 +159,8 @@ final class HUDPanel: NSObject, NSWindowDelegate {
             p.setFrame(NSRect(origin: Self.restoredOrigin(dot: true), size: Self.dotSize), display: true)
         } else {
             p.contentView = NSHostingView(rootView: HUDView(ctl: ctl, onShrink: { [weak self] in self?.setDot(true) }))
-            p.setFrame(NSRect(origin: Self.restoredOrigin(dot: false), size: Self.size), display: true)
+            let size = NSSize(width: Self.size.width, height: height)
+            p.setFrame(NSRect(origin: Self.restoredOrigin(dot: false, height: size.height), size: size), display: true)
         }
     }
 
@@ -146,13 +185,22 @@ final class HUDPanel: NSObject, NSWindowDelegate {
                 p.animator().setFrameOrigin(o)
             }
         }
-        Profile.defaults.set(NSStringFromPoint(o), forKey: isDot ? Self.dotOriginKey : Self.originKey)
+        if isDot { Profile.defaults.set(NSStringFromPoint(o), forKey: Self.dotOriginKey) }
+        else { saveOrigin(o, height: p.frame.height) }
     }
 
-    private static func restoredOrigin(dot: Bool) -> NSPoint {
-        let size = dot ? dotSize : size
+    /// The HUD's place is saved as where the controls alone would sit (same top edge), so it comes back in the same
+    /// place with the strip open or closed.
+    private func saveOrigin(_ o: NSPoint, height h: CGFloat) {
+        Profile.defaults.set(NSStringFromPoint(NSPoint(x: o.x, y: o.y + h - Self.size.height)), forKey: Self.originKey)
+    }
+
+    private static func restoredOrigin(dot: Bool, height: CGFloat? = nil) -> NSPoint {
+        let size = dot ? dotSize : NSSize(width: size.width, height: height ?? size.height)
         if let s = Profile.defaults.string(forKey: dot ? dotOriginKey : originKey) {
-            let r = NSRect(origin: NSPointFromString(s), size: size)
+            var o = NSPointFromString(s)
+            if !dot { o.y -= size.height - Self.size.height }   // saved for the controls alone: keep the top edge
+            let r = NSRect(origin: o, size: size)
             return dot ? docked(NSRect(origin: clamped(r), size: size)) : clamped(r)
         }
         let v = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -169,7 +217,13 @@ final class HUDPanel: NSObject, NSWindowDelegate {
     /// Keeps the whole window on one screen and out of the menu bar and Dock (`visibleFrame` leaves both out).
     private static func clamped(_ r: NSRect) -> NSPoint {
         guard let screen = screen(for: r) else { return r.origin }
-        let v = screen.visibleFrame.insetBy(dx: 6, dy: 6)
+        return clamped(r, in: screen.visibleFrame)
+    }
+
+    /// `r` moved as little as it takes to sit inside `visible`, 6 pt in from its edges. (Were it taller than the
+    /// space, its top would stay in: the menu bar matters more than the Dock.)
+    static func clamped(_ r: NSRect, in visible: NSRect) -> NSPoint {
+        let v = visible.insetBy(dx: 6, dy: 6)
         return NSPoint(x: min(max(r.minX, v.minX), v.maxX - r.width),
                        y: min(max(r.minY, v.minY), v.maxY - r.height))
     }
@@ -307,6 +361,7 @@ struct HUDView: View {
     @ObservedObject private var store = SettingsStore.shared   // shortcuts and devices in the labels
     @ObservedObject private var disk = DiskWatch.shared
     @ObservedObject private var live = LiveExport.shared
+    @ObservedObject private var captions = LiveCaptions.shared
     var onShrink: () -> Void = {}
     @State private var levels = [Float](repeating: 0, count: 26)
 
@@ -314,7 +369,29 @@ struct HUDView: View {
     /// Fixed width for the timer, so the HUD doesn't shift every second.
     static let timerWidth: CGFloat = ceil(NSAttributedString(string: "0:00:00", attributes: [.font: timerFont]).size().width) + 2
 
+    private var capturing: Bool { ctl.state == .recording || ctl.state == .paused }
+    private var stripShown: Bool { HUDPanel.wantsStrip(on: store.s.liveCaptions, open: captions.expanded, state: ctl.state) }
+
     var body: some View {
+        VStack(spacing: 0) {
+            controls
+            if stripShown {
+                Rectangle().fill(.white.opacity(0.08)).frame(height: 1).padding(.horizontal, 14)
+                CaptionStrip(captions: captions, paused: ctl.state == .paused)
+                    .frame(width: HUDPanel.size.width, height: HUDPanel.stripHeight - 1)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(WindowDragArea())
+        .glassPanel(radius: 20)
+        .environment(\.colorScheme, .dark)
+        // The main queue, not RunLoop.main: a run-loop scheduler pauses while a menu is open (the mic and camera menus).
+        .onReceive(ctl.$micLevel.throttle(for: .milliseconds(70), scheduler: DispatchQueue.main, latest: true)) { v in
+            levels.removeFirst(); levels.append(ctl.state == .recording && !ctl.micIsOff ? v : 0)
+        }
+    }
+
+    private var controls: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) { content }
             HStack(spacing: 10) {
@@ -327,6 +404,10 @@ struct HUDView: View {
                     .layoutPriority(item.priority)
                     .help(item.help).accessibilityElement(children: .combine).accessibilityLabel(item.help)
                 }
+                if LiveCaptions.available, store.s.liveCaptions, capturing {
+                    Spacer(minLength: 0)
+                    stripChevron
+                }
             }
             .font(.system(size: 10.5))
             .frame(height: 13)
@@ -334,13 +415,21 @@ struct HUDView: View {
         }
         .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 7)
         .frame(width: HUDPanel.size.width, height: HUDPanel.size.height, alignment: .leading)
-        .background(WindowDragArea())
-        .glassPanel(radius: 20)
-        .environment(\.colorScheme, .dark)
-        // The main queue, not RunLoop.main: a run-loop scheduler pauses while a menu is open (the mic and camera menus).
-        .onReceive(ctl.$micLevel.throttle(for: .milliseconds(70), scheduler: DispatchQueue.main, latest: true)) { v in
-            levels.removeFirst(); levels.append(ctl.state == .recording && !ctl.micIsOff ? v : 0)
+    }
+
+    /// Opens or closes the caption strip.
+    private var stripChevron: some View {
+        let open = captions.expanded
+        let help = open ? "Hide the captions" : "Show the captions"
+        return Button { captions.toggleExpanded() } label: {
+            HStack(spacing: 3) {
+                Text("Captions")
+                Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .bold))
+            }
+            .foregroundStyle(.white.opacity(0.6))
+            .padding(.horizontal, 6).frame(height: 13).contentShape(Rectangle())
         }
+        .buttonStyle(.plain).help(help).accessibilityLabel(help)
     }
 
     /// Low: the time left, in amber. Very low: a countdown, in red.
@@ -437,6 +526,16 @@ struct HUDView: View {
         menuButton(micOff ? "mic.slash" : "mic", "Microphone: \(micOff ? "off" : InputDevices.micName(s))", dim: micOff) {
             PopupMenu.show(PopupMenu.microphone(ctl), title: "Microphone")
         }
+        if LiveCaptions.available {
+            let on = s.liveCaptions
+            Button { captions.setOn(!on) } label: {
+                Image(systemName: on ? "captions.bubble.fill" : "captions.bubble").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(on ? 0.95 : 0.45)).frame(width: 32, height: 32)
+            }
+            .buttonStyle(RaisedButtonStyle())
+            .help(on ? "Live captions: on (they're never in the recording)" : "Live captions: off")
+            .accessibilityLabel("Live captions").accessibilityValue(on ? "On" : "Off")
+        }
         menuButton(ctl.cameraShown ? "video" : "video.slash", "Camera: \(ctl.cameraShown ? InputDevices.cameraName(s) : "off")", dim: !ctl.cameraShown) {
             PopupMenu.show(PopupMenu.camera(ctl), title: "Camera")
         }
@@ -462,6 +561,42 @@ struct HUDView: View {
         .buttonStyle(RaisedButtonStyle())
         .help(help).accessibilityLabel(help)
     }
+}
+
+/// The last two lines the live captions heard, the one being spoken updating as it goes. The HUD's panel is never
+/// in a recording (`sharingType = .none`), so neither are these.
+struct CaptionStrip: View {
+    @ObservedObject var captions: LiveCaptions
+    var paused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let status = captions.statusText, captions.lines.isEmpty || isProblem {
+                Text(status).foregroundStyle(.white.opacity(0.5)).lineLimit(1).truncationMode(.tail)
+            } else {
+                ForEach(captions.lines) { line in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if let who = line.speaker {
+                            Text(who.label).font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(who == .you ? Theme.emberText : Color(red: 0.55, green: 0.8, blue: 1))
+                                .frame(width: 42, alignment: .leading)
+                        }
+                        // The newest words matter most: a long line loses its start, not its end.
+                        Text(line.text).lineLimit(1).truncationMode(.head)
+                            .foregroundStyle(.white.opacity(line.settled ? 0.62 : 0.95))
+                    }
+                }
+            }
+        }
+        .font(.system(size: 13, weight: .medium))
+        .opacity(paused ? 0.6 : 1)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Captions")
+    }
+
+    private var isProblem: Bool { if case .failed = captions.model { return true }; return false }
 }
 
 /// The mic's recent levels as lit bars, fading out at both ends.

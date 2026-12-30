@@ -94,6 +94,7 @@ Needs macOS 26 or newer.
 | Transcribe new recordings | On | Transcribe each recording after the export, on this Mac. |
 | Language | Automatic | The language spoken; Automatic is your Mac's language. |
 | Transcribe | Your voice and others | Both tracks, only the microphone, or only the system audio. |
+| Live captions | Off | Show what's said in the HUD while you record. Uses the language and tracks above. Also in the menu and the HUD. |
 
 See [Transcripts](transcripts.md).
 

@@ -182,6 +182,9 @@ export function LiveProvider({
         // Either way, answer: the app takes silence for a closed tab.
         void api.navigated(nonce).catch(() => {})
       }
+      // Settings › AI agents listens for this.
+      if (name === "agents")
+        window.dispatchEvent(new CustomEvent("macrec:agents", { detail: data }))
       // Google sign-in finished (or failed) in another tab.
       if (name === "driveConnect") {
         const { ok, message } = data as EventMap["driveConnect"]

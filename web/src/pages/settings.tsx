@@ -1,12 +1,16 @@
 import * as React from "react"
+import { toast } from "sonner"
 import {
   BookOpenIcon,
   CheckCircle2Icon,
+  CopyIcon,
   ExternalLinkIcon,
   FolderOpenIcon,
   LoaderCircleIcon,
   MicIcon,
   MicOffIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
   XCircleIcon,
 } from "lucide-react"
 
@@ -45,11 +49,13 @@ import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   api,
+  type Agents,
   type Destination,
   type PermissionKind,
   type Settings,
 } from "@/lib/api"
 import { run } from "@/lib/actions"
+import { when } from "@/lib/format"
 import {
   afterUploads,
   captureModes,
@@ -71,6 +77,7 @@ export const sectionTitle: Record<SettingsSection, string> = {
   transcripts: "Transcripts",
   uploads: "Uploads",
   shortcuts: "Shortcuts",
+  agents: "AI agents",
   storage: "Storage",
   about: "About",
 }
@@ -83,6 +90,8 @@ const sectionSummary: Record<SettingsSection, string> = {
   transcripts: "What was said, as text and captions. Made on this Mac.",
   uploads: "Where recordings go, and the link you get.",
   shortcuts: "Keys that work in every app.",
+  agents:
+    "Let AI agents and the macrec command record, with your OK each time.",
   storage: "Where recordings are kept, and how much room they take.",
   about: "This copy of MacRec, and what it may use.",
 }
@@ -149,6 +158,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
           {section === "shortcuts" && (
             <ShortcutsSection s={settings} patch={patch} />
           )}
+          {section === "agents" && <AgentsSection s={settings} patch={patch} />}
           {section === "storage" && (
             <StorageSection s={settings} patch={patch} />
           )}
@@ -1244,6 +1254,199 @@ function ShortcutsSection({ s, patch }: P) {
       </Row>
     </Section>
   )
+}
+
+// ---- AI agents
+
+function CopyLine({ label, text }: { label: string; text: string }) {
+  return (
+    <div className="flex w-full min-w-0 items-center gap-2">
+      <code className="min-w-0 flex-1 truncate rounded-md px-2 py-1.5 font-mono text-xs well">
+        {text}
+      </code>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label={`Copy ${label}`}
+        onClick={() =>
+          void navigator.clipboard
+            .writeText(text)
+            .then(() => toast.success("Copied"))
+            .catch(() => toast.error("Couldn't copy"))
+        }
+      >
+        <CopyIcon />
+        Copy
+      </Button>
+    </div>
+  )
+}
+
+function CommandBlock({
+  label,
+  description,
+  text,
+}: {
+  label: string
+  description: string
+  text: string
+}) {
+  return (
+    <div className="flex flex-col gap-2 py-3">
+      <div>
+        <div className="font-medium">{label}</div>
+        <p className="text-sm text-muted-foreground">{description}</p>
+      </div>
+      <CopyLine label={label} text={text} />
+    </div>
+  )
+}
+
+function useAgents() {
+  const { data, error, reload } = useFetch(api.agents)
+  const [live, setLive] = React.useState<Agents>()
+  React.useEffect(() => {
+    const on = (e: Event) => setLive((e as CustomEvent<Agents>).detail)
+    window.addEventListener("macrec:agents", on)
+    return () => window.removeEventListener("macrec:agents", on)
+  }, [])
+  return { agents: live ?? data, error, reload, setLive }
+}
+
+function AgentsSection({ s, patch }: P) {
+  const { agents, error, setLive } = useAgents()
+  const link = agents
+    ? `sudo ln -sf "${agents.executable}" /usr/local/bin/macrec`
+    : ""
+  return (
+    <>
+      <Section title="Access">
+        <Toggle
+          s={s}
+          patch={patch}
+          k="agentsEnabled"
+          label="Let agents ask to record"
+          description="AI agents (over MCP) and the macrec command can ask to record the screen or upload one of their recordings. Each request opens an overlay on this Mac that names who is asking and what they want; only a click with your own mouse or trackpad allows it. Agents only ever see the recordings they made."
+        />
+      </Section>
+      <Section
+        title="Add MacRec to an agent"
+        description="MacRec runs as an MCP server over stdio."
+      >
+        {!agents ? (
+          <Skeleton className="h-12" />
+        ) : (
+          <>
+            <CommandBlock
+              label="Every agent on this Mac"
+              description="Adds MacRec to Claude Code, Claude Desktop and Cursor, whichever are installed. Needs the macrec command (below)."
+              text="macrec setup"
+            />
+            <CommandBlock
+              label="Claude Code"
+              description="Or add it by hand. Run this once in a terminal."
+              text={agents.command}
+            />
+            <CommandBlock
+              label="Other MCP clients"
+              description="The command to run, with the argument --mcp."
+              text={`${agents.executable} --mcp`}
+            />
+            <CommandBlock
+              label="The macrec command"
+              description="Installed with Homebrew, it's already on your PATH. Otherwise, link it once. Then try macrec help."
+              text={link}
+            />
+          </>
+        )}
+      </Section>
+      <Section title="Connected now">
+        {error && <p className="py-3 text-bad-text">{error}</p>}
+        {agents && agents.connected.length === 0 && (
+          <p className="py-3 text-muted-foreground">No agent is connected.</p>
+        )}
+        {agents?.connected.map((a) => (
+          <Row
+            key={a.id}
+            label={
+              <span className="flex items-center gap-2">
+                {a.app}
+                {a.recording && (
+                  <span className="rounded-full bg-primary/15 px-2 py-0.5 text-xs text-primary">
+                    Recording
+                  </span>
+                )}
+                {a.allowedUntilDisconnect && (
+                  <span className="rounded-full px-2 py-0.5 text-xs text-muted-foreground well">
+                    Allowed until it disconnects
+                  </span>
+                )}
+              </span>
+            }
+            description={
+              <>
+                {a.signed ? (
+                  <ShieldCheckIcon className="mr-1 inline size-3.5 text-ok-text" />
+                ) : (
+                  <ShieldAlertIcon className="mr-1 inline size-3.5 text-warn-text" />
+                )}
+                {a.detail}
+                {a.client && ` · calls itself “${a.client}”`}
+                {` · since ${when(a.since)}`}
+              </>
+            }
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                void run(() => api.disconnectAgent(a.id), {
+                  success: `${a.app} disconnected`,
+                  error: "Couldn't disconnect it",
+                }).then((v) => v && setLive(v))
+              }
+            >
+              Disconnect
+            </Button>
+          </Row>
+        ))}
+      </Section>
+      <Section
+        title="Recent activity"
+        description="What agents asked for, and what you answered."
+      >
+        {agents && agents.activity.length === 0 && (
+          <p className="py-3 text-muted-foreground">Nothing yet.</p>
+        )}
+        {agents && agents.activity.length > 0 && (
+          <ul className="flex flex-col divide-y divide-border text-sm">
+            {agents.activity.map((x, i) => (
+              <li key={i} className="flex min-w-0 items-baseline gap-3 py-2">
+                <span className="w-28 shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {when(x.at)}
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  <span className="font-medium">{x.app}</span>{" "}
+                  {activityText(x.action, x.outcome)}
+                  {x.detail && (
+                    <span className="text-muted-foreground"> · {x.detail}</span>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+    </>
+  )
+}
+
+function activityText(action: string, outcome: string) {
+  if (action === "connected") return outcome
+  if (action === "stopped") return `stopped its recording (${outcome})`
+  if (action === "record") return `asked to record: ${outcome}`
+  if (action === "upload") return `asked to upload: ${outcome}`
+  return `${action}: ${outcome}`
 }
 
 // ---- Storage

@@ -52,6 +52,21 @@ final class RecorderController: ObservableObject {
     /// This recording was stopped because the disk was nearly full.
     private var stoppedForSpace = false
 
+    /// A recording an AI agent asked for (Agents/): the person at the Mac allowed these sources, so they're used as
+    /// given, not read from Settings. It stops at `maxSeconds` of recording, and when the agent disconnects.
+    struct AgentRun: Equatable {
+        var session: UUID
+        var ref: AgentRef
+        var title: String?
+        var maxSeconds: Double
+        var mic: Bool
+        var systemAudio: Bool
+        var camera: Bool
+    }
+    @Published private(set) var agentRun: AgentRun?
+    /// The recording in progress (from the moment capture starts).
+    var currentID: UUID? { current?.id }
+
     /// Why Record can't start: the disk is at the reserve.
     static func noRoomText(_ r: DiskSpace.Reading) -> String {
         "Not enough disk space to record: \(ByteCountFormatter.string(fromByteCount: max(0, r.freeBytes), countStyle: .file)) free, and MacRec keeps \(ByteCountFormatter.string(fromByteCount: r.reserveBytes, countStyle: .file)) to finish a recording. Free up space first."
@@ -102,7 +117,7 @@ final class RecorderController: ObservableObject {
     }
     /// The one timer format, shared by the menu bar, the menu and the HUD.
     var elapsedText: String { Self.format(elapsed) }
-    static func format(_ seconds: TimeInterval) -> String {
+    nonisolated static func format(_ seconds: TimeInterval) -> String {
         let t = Int(seconds.isFinite ? max(0, seconds) : 0)
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%02d:%02d", t / 60, t % 60)
     }
@@ -147,7 +162,8 @@ final class RecorderController: ObservableObject {
     func start(mode: CaptureMode? = nil) async {
         guard state == .idle else { return }
         lastError = nil
-        let s = store.s
+        var s = store.s
+        if let a = agentRun { s.recordMic = a.mic; s.recordSystemAudio = a.systemAudio; s.cameraBubble = a.camera }
         // Under the reserve (or under a minute at this display's rate) a recording couldn't be finished.
         disk.checkIdle(notify: false)
         if let r = disk.reading, r.level == .full {
@@ -201,7 +217,7 @@ final class RecorderController: ObservableObject {
 
         // The mic menus work during the countdown: start with what they say now.
         var settings = s
-        settings.recordMic = store.s.recordMic
+        if agentRun == nil { settings.recordMic = store.s.recordMic }
         settings.micDeviceId = store.s.micDeviceId
 
         // Output location
@@ -232,7 +248,7 @@ final class RecorderController: ObservableObject {
         // The mic menus stayed live while the engine started (engineLive false), so they changed the settings, not
         // the capture: catch the capture up, or "Off" in that gap would record the mic anyway.
         if eng.hasMicTrack {
-            if !store.s.recordMic {
+            if agentRun == nil, !store.s.recordMic {
                 micMuted = true
                 eng.setMicMuted(true)
             } else if store.s.micDeviceId != settings.micDeviceId {
@@ -256,6 +272,11 @@ final class RecorderController: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.elapsed = self.accumulated + (self.runningSince.map { Date().timeIntervalSince($0) } ?? 0)
+                // An agent's recording ends at the length the person at the Mac allowed.
+                if let a = self.agentRun, self.elapsed >= a.maxSeconds, self.state == .recording || self.state == .paused {
+                    self.lastError = "Stopped: the agent's time limit (\(Int(a.maxSeconds / 60)) min) was reached."
+                    Task { await self.stop() }
+                }
                 // Every 10 s: the live export's next piece, when the Mac has room for it.
                 if Date().timeIntervalSince(self.lastLiveTick) >= 10 {
                     self.lastLiveTick = Date()
@@ -285,6 +306,35 @@ final class RecorderController: ObservableObject {
         if let windowID { selectedWindowID = windowID }
         if (mode ?? store.s.captureMode) == .region { region = nil }
         Task { await start(mode: mode) }
+    }
+
+    /// Starts a recording an agent asked for, once the person at the Mac allowed it, and waits until it's capturing
+    /// (after the countdown). The menu's own picks (display, window, region) are left as they were.
+    func startForAgent(_ run: AgentRun, mode: CaptureMode, displayID: CGDirectDisplayID?, windowID: CGWindowID?,
+                       region pick: (CGDirectDisplayID, CGRect)?) async -> Result<UUID, Refusal> {
+        guard state == .idle else { return .failure("MacRec is already recording.") }
+        let saved = (selectedDisplayID, selectedWindowID, region)
+        if let displayID { selectedDisplayID = displayID }
+        if let windowID { selectedWindowID = windowID }
+        region = pick.map { (displayID: $0.0, rect: $0.1) }
+        agentRun = run
+        await start(mode: mode)
+        selectedDisplayID = saved.0; selectedWindowID = saved.1; region = saved.2
+        if (state == .recording || state == .paused), let id = current?.id { return .success(id) }
+        agentRun = nil
+        return .failure(Refusal(lastError ?? "It was cancelled at the Mac."))
+    }
+
+    /// The agent behind the current recording went away: stop (or call off the countdown).
+    func agentDisconnected(_ session: UUID) {
+        guard agentRun?.session == session else { return }
+        switch state {
+        case .countdown: cancelCountdown()
+        case .recording, .paused:
+            lastError = "Stopped: the agent that started this recording disconnected."
+            Task { await stop() }
+        default: break
+        }
     }
 
     /// The phase names used by the API.
@@ -328,10 +378,12 @@ final class RecorderController: ObservableObject {
             await captions.end()   // transcript.live.json is complete before the pipeline looks at it
             cursor.stop(writeTo: Paths.recordings.appendingPathComponent(cur.folder).appendingPathComponent("cursor.json"),
                         captureRect: cur.rect, firstFrameHost: r.firstFrameHost, pauses: r.pauses)
-            let title = "Recording " + DateFormatter.localizedString(from: Date(), dateStyle: .medium, timeStyle: .short)
+            let title = agentRun?.title ?? ("Recording " + DateFormatter.localizedString(from: Date(), dateStyle: .medium, timeStyle: .short))
+            let byAgent = agentRun
             var rec = Recording(id: cur.id, title: title, folder: cur.folder, rawFile: "raw.mov", duration: r.duration,
                                 status: .recorded, hasMic: r.hasMic, hasSystem: r.hasSystem)
             rec.base = Paths.recordings.path
+            rec.startedBy = byAgent?.ref
             // Stopped for space: the export needs room too (the zoom render, the export). Without it, it waits.
             let skipExport = stoppedForSpace
                 && !disk.roomToExport(rawBytes: DiskSpace.folderBytes(rec.dir), seconds: r.duration)
@@ -343,7 +395,8 @@ final class RecorderController: ObservableObject {
             Library.shared.add(rec)
             teardown()
             Pipeline.shared.afterRecording(rec.id, skipExport: skipExport)
-            NotificationCenter.default.post(name: .macrecShowLibrary, object: nil)
+            // The agent is still at work on the screen; it gets the file from `stop`, so the library stays closed.
+            if byAgent == nil { NotificationCenter.default.post(name: .macrecShowLibrary, object: nil) }
         } catch {
             await captions.end()
             cursor.stop(writeTo: URL(fileURLWithPath: "/dev/null"), captureRect: .zero, firstFrameHost: 0, pauses: [])
@@ -359,6 +412,7 @@ final class RecorderController: ObservableObject {
         stoppedForSpace = false
         hud.hide(); bubble.hide()
         engineLive = false; micMuted = false
+        agentRun = nil
         current = nil; state = .idle; elapsed = 0
     }
 }

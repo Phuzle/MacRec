@@ -31,6 +31,8 @@ struct RecordingDTO: Encodable, Sendable, Equatable {
     let links: [String: String]
     @Null var shareLink: String?
     @Null var transcript: TranscriptInfoDTO?
+    struct StartedBy: Encodable, Sendable, Equatable { let app: String; @Null var client: String? }
+    @Null var startedBy: StartedBy?
     let media: Media
 
     /// Reads the recording's folder to see which files exist.
@@ -47,6 +49,7 @@ struct RecordingDTO: Encodable, Sendable, Equatable {
         links = r.links ?? [:]
         shareLink = r.shareLink
         transcript = r.transcript.map(TranscriptInfoDTO.init)
+        startedBy = r.startedBy.map { StartedBy(app: $0.app, client: $0.client) }
         let jsonStamp = Self.stamp(TranscriptStore.jsonURL(r))
         let hasCaptions = r.transcript != nil && jsonStamp != nil
         // Versioned by modification time: a re-export or the subtitles going into it replaces the file, and a player

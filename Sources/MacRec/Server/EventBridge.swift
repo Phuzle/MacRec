@@ -54,6 +54,14 @@ final class EventBridge {
 
         lib.$items.receive(on: main).sink { [weak self] _ in self?.libraryChanged() }.store(in: &bag)
 
+        // Settings → AI agents: who is connected, and what they did.
+        Publishers.Merge(AgentHub.shared.$revision.map { _ in () }, ctl.$agentRun.map { _ in () })
+            .receive(on: main)
+            .sink { [weak self] in
+                guard let self, self.clients > 0 else { return }
+                self.hub.publish("agents", Backend.agents())
+            }.store(in: &bag)
+
         Publishers.Merge(store.$s.map { _ in () }, store.$secrets.map { _ in () })
             .receive(on: main)
             .sink { [weak self] in self?.settingsChanged() }.store(in: &bag)

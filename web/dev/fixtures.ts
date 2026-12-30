@@ -3,6 +3,7 @@
 
 import type {
   About,
+  Agents,
   Permissions,
   Recording,
   Settings,
@@ -101,6 +102,7 @@ const base = (id: string, createdAt: string): Recording => ({
   links: {},
   shareLink: null,
   transcript: null,
+  startedBy: null,
   media: media(id, { raw: true }),
 })
 
@@ -155,6 +157,7 @@ export function recordings(now = Date.now()): Recording[] {
     }),
     r(ids.uploading, 52 * 60_000, {
       title: "Bug repro: trim handles snap back",
+      startedBy: { app: "claude", client: "claude-code" },
       duration: 96,
       status: "uploading",
       progress: 0.7,
@@ -320,6 +323,7 @@ export function defaultSettings(): Settings {
     transcribeLanguage: null,
     transcribeTracks: "both",
     liveCaptions: false,
+    agentsEnabled: false,
     deleteRawAfterDays: null,
     launchAtLogin: true,
     notifyWhenDone: true,
@@ -371,5 +375,65 @@ export function about(port: number): About {
     },
     port,
     docs: "https://docs.phuzle.com/macrec",
+  }
+}
+
+// Settings › AI agents: one agent connected, and what agents did lately.
+export function agents(enabled: boolean): Agents {
+  const now = Date.now()
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
+  return {
+    enabled,
+    command:
+      "claude mcp add --scope user macrec -- /Applications/MacRec.app/Contents/MacOS/MacRec --mcp",
+    executable: "/Applications/MacRec.app/Contents/MacOS/MacRec",
+    connected: enabled
+      ? [
+          {
+            id: "5d0c4c1e-0000-4000-8000-00000000a001",
+            app: "claude",
+            detail: "signed by Anthropic PBC · in Terminal",
+            signed: true,
+            client: "claude-code",
+            since: at(12),
+            allowedUntilDisconnect: true,
+            recording: false,
+          },
+        ]
+      : [],
+    activity: [
+      {
+        at: at(8),
+        app: "claude",
+        client: "claude-code",
+        action: "stopped",
+        outcome: "saved",
+        detail: "01:36",
+      },
+      {
+        at: at(10),
+        app: "claude",
+        client: "claude-code",
+        action: "record",
+        outcome: "allowed until it disconnects",
+        detail: "One window: Safari “MacRec — Welcome”",
+      },
+      {
+        at: at(12),
+        app: "claude",
+        client: "claude-code",
+        action: "connected",
+        outcome: "connected",
+        detail: "signed by Anthropic PBC · in Terminal",
+      },
+      {
+        at: at(90),
+        app: "node",
+        client: "demo-bot",
+        action: "record",
+        outcome: "denied",
+        detail: "The whole screen of Built-in Retina Display",
+      },
+    ],
   }
 }

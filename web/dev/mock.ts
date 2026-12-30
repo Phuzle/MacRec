@@ -39,6 +39,7 @@ import type {
 } from "../src/lib/api"
 import {
   about,
+  agents,
   defaultSettings,
   failedLog,
   ids,
@@ -521,6 +522,7 @@ function stopRecording() {
       links: {},
       shareLink: null,
       transcript: null,
+      startedBy: null,
       media: media(id, { raw: true }),
     }
     void startedMode
@@ -1233,6 +1235,22 @@ async function route(req: Request): Promise<Response> {
       ok: true,
       message: "Connected to Google Drive as you@example.com.",
     })
+  }
+  if (path === "/api/agents" && method === "GET")
+    return json(agents(state.settings.agentsEnabled))
+  {
+    const m = /^\/api\/agents\/([^/]+)\/disconnect$/.exec(path)
+    if (m && method === "POST") {
+      const a = agents(state.settings.agentsEnabled)
+      if (!a.connected.some((x) => x.id === m[1]))
+        throw new HttpError(404, "not_found", "That agent isn't connected.")
+      const after = {
+        ...a,
+        connected: a.connected.filter((x) => x.id !== m[1]),
+      }
+      broadcast("agents", after)
+      return json(after)
+    }
   }
   if (path === "/api/storage" && method === "GET") return json(storage())
   if (path === "/api/storage/cleanup" && method === "GET")

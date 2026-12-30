@@ -91,6 +91,7 @@ export const settingsSections = [
   "transcripts",
   "uploads",
   "shortcuts",
+  "agents",
   "storage",
   "about",
 ] as const

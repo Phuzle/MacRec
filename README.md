@@ -47,7 +47,7 @@ echo "MacRec Local Signing" > .signing-identity
 ```bash
 brew install --cask phuzle/tap/macrec   # once the first release is out
 ```
-The cask pulls in ffmpeg. Releases are built and signed on the release Mac with its stable certificate, so permission grants survive `brew upgrade`. They aren't notarized, so the cask removes the quarantine flag for Gatekeeper.
+The cask pulls in ffmpeg and links the `macrec` command. Releases are built and signed on the release Mac with its stable certificate, so permission grants survive `brew upgrade`. They aren't notarized, so the cask removes the quarantine flag for Gatekeeper.
 
 ### Releasing
 On the Mac that holds the release certificate (named in `.signing-identity`), `scripts/release.sh v0.1.0` builds a universal `dist/MacRec-0.1.0.zip` and its cask. It refuses an ad hoc build. Add `--publish` to tag, create the GitHub release, and push `Casks/macrec.rb` to [Phuzle/homebrew-tap](https://github.com/Phuzle/homebrew-tap):

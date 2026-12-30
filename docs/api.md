@@ -76,6 +76,8 @@ interface Recording {
   links: Partial<Record<Destination, string>>;
   shareLink: string | null;    // the link that gets copied
   transcript: TranscriptInfo | null;   // null = never transcribed
+  startedBy: { app: string; client: string | null } | null;   // an AI agent or the macrec command asked for it (docs/site/agents.md):
+                               // app = the program as macOS identifies it, client = the name it gave itself; null = made here
   media: {
     final: string | null;      // "/media/<id>/final?v=<mtime ms>" when hasFinal; v changes when the file is replaced
     raw: string | null;        // "/media/<id>/raw" when hasRaw
@@ -227,6 +229,9 @@ interface Settings {
   transcribeTracks: "both" | "voice" | "system";   // also which tracks the live captions hear
   liveCaptions: boolean;         // captions in the HUD while recording, in transcribeLanguage; default false. Takes
                                  // effect at once, also mid-recording. Saved as transcript.live.json (see Transcript)
+  // AI agents
+  agentsEnabled: boolean;        // AI agents (MCP) and the macrec command may ask to record or upload; default false.
+                                 // Each request still needs a click in the approval overlay on the Mac
   // Storage
   deleteRawAfterDays: number | null;   // 1...365: delete a raw capture that many days after recording, once exported; null = never (default)
   // App
@@ -271,6 +276,36 @@ interface About {
 }
 ```
 
+```ts
+interface Agents {                 // GET /api/agents: Settings › AI agents
+  enabled: boolean;                // Settings.agentsEnabled
+  command: string;                 // adds MacRec to Claude Code: "claude mcp add --scope user macrec -- <executable> --mcp"
+  executable: string;              // the app's executable; run with --mcp by other MCP clients, or linked as `macrec`
+  connected: {
+    id: string;
+    app: string;                   // the program that started `MacRec --mcp`, as macOS identifies it
+    detail: string;                // "signed by Anthropic PBC · in Terminal"
+    signed: boolean;
+    client: string | null;         // the name it gave itself (MCP clientInfo), a claim
+    since: string;
+    allowedUntilDisconnect: boolean;
+    recording: boolean;            // the current recording is this agent's
+  }[];
+  activity: {                      // newest first, the last 50 (200 are kept in agents-log.json)
+    at: string;
+    app: string;
+    client: string | null;
+    action: "connected" | "record" | "upload" | "stopped";
+    outcome: string;               // "allowed once", "allowed until it disconnects", "denied", "not answered", ...
+    detail: string | null;
+  }[];
+}
+```
+
+The agents themselves don't use this API: they talk MCP to `MacRec --mcp`, which connects to a Unix
+socket in the support folder (`agents.sock`, mode 0600). See [the agents page](site/agents.md) for
+the tools and the approval rules.
+
 ## Routes
 
 | Method and path | Body | Answer |
@@ -305,6 +340,8 @@ interface About {
 | `POST /api/library/:id/{download,cancel,reveal,copy-link}` | | `Recording`. `copy-link` puts `shareLink` on the Mac's clipboard (`400` when there's none); `reveal` shows the file in Finder (`400` when cloud-only); `download` needs a stored cloud id (`400`); `cancel` is a no-op when idle. |
 | `POST /api/library/:id/delete-cloud` | | `Recording`; deletes the uploaded copies and clears `links` (and `shareLink`), keeps the local files. `400 bad_request` when the item is cloud-only (use `DELETE ?cloud=1`) or has no uploaded copies. Same error rules as `DELETE ?cloud=1`: `409 busy` while a job runs; if a cloud delete fails, `500 internal` and the copies that failed stay in `links`, with `error` set. |
 | `DELETE /api/library/:id?cloud=1` | | `204`; `cloud=1` also deletes the uploaded copies. No confirmation dialog on the Mac: the web UI asks. Local files go to the Trash. Without `cloud=1` the cloud copies stay, even for a cloud-only item (it only leaves the library). If a cloud delete fails: `500 internal`, the item stays with `error` set. `409 busy` while a job runs. |
+| `GET /api/agents` | | `Agents` |
+| `POST /api/agents/:id/disconnect` | | `Agents`; ends that agent's session (its recording stops). `404` when it isn't connected. |
 | `GET /api/transcription` | | `Transcription` |
 | `GET /api/library/:id/transcript` | | `Transcript`; `404` when there's none. |
 | `PUT /api/library/:id/transcript` | `{ segments: { id?: string, start, end, text, speaker }[] }` | `Transcript`, with `edited: true`. Replaces every segment (empty text drops one); times in raw seconds, `0 ≤ start < end`; a segment keeps its word timings only if its id, text and times are unchanged. Rewrites the `.vtt`/`.srt` files and the subtitles in the export. `409 busy` while a job runs. |
@@ -332,6 +369,7 @@ Each message is `event: <name>` and `data: <json>`. On connect the server first 
 | `permissions` | `Permissions` | a permission changed (checked every 2 s while a client is connected) |
 | `settings` | `Settings` | settings changed (from anywhere, including the menu bar) |
 | `driveConnect` | `{ ok: boolean, message: string }` | Google sign-in (`POST /api/drive/connect`) finished or failed |
+| `agents` | `Agents` | an agent connected or disconnected, was allowed or refused something, or started or stopped a recording |
 | `navigate` | `{ path: string, nonce: string }` | "Open MacRec", "Settings…" or a Recent item was chosen while a page is open. Sent only to the idle page that connected last with a page id (pages connect with `?page=<id>` and report `PUT /api/pages/:id`). The page must answer with `POST /api/navigated` within 1.5 s; if it doesn't (a closed tab the server hasn't noticed yet), its stream is dropped and the app opens a new tab. An idle page shows `path` and puts `#macrec-<nonce>` in its address for 4 s, which the app uses to bring that same tab forward (AppleScript in Safari and Chromium browsers, after macOS asks once; off the main thread, 3 s timeout). A busy page sends `path` to `POST /api/open` instead, so a dialog or an unsaved trim is never replaced. |
 
 Also a comment line (`: ping`) every 15 s to keep the connection open.

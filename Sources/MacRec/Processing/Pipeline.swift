@@ -27,7 +27,10 @@ final class Pipeline: ObservableObject {
         run(id) { [self] in
             if s.autoProcess { await doProcess(id) }
             // Before the upload, so the uploaded export carries the subtitles and the captions go up with it.
-            if transcribe, !Task.isCancelled { await doTranscribe(id) }
+            if transcribe {
+                // Cancelled during the export: no transcript is made, but the live captions, if any, are kept.
+                if Task.isCancelled { transcriptNotMade(id, "Cancelled", cancelled: true) } else { await doTranscribe(id) }
+            }
             // Cancel stops the whole chain: no upload after a cancelled export or transcript.
             if s.autoUpload, s.hasUploadTarget, !Task.isCancelled, lib.get(id)?.status != .failed { await doUpload(id, automatic: true) }
         }
@@ -186,26 +189,7 @@ final class Pipeline: ObservableObject {
     private func doTranscribe(_ id: UUID, language: String? = nil, tracks: TranscribeTracks? = nil) async {
         guard let rec = lib.get(id) else { return }
         let s = store.s
-        // A transcript made before stays in use when a new one fails: its captions are still right, so it keeps
-        // "done" and the error says what went wrong this time.
-        func fail(_ m: String) {
-            let r = lib.get(id) ?? rec
-            if let old = TranscriptStore.load(r) {
-                lib.update(id) {
-                    $0.transcript = TranscriptInfo(status: .done, progress: 1, error: "Transcribing again didn't work: \(m)",
-                                                   languages: old.languages, segmentCount: old.segments.count, engine: old.engine)
-                }
-            } else if let live = try? TranscriptStore.promoteLive(r) {
-                // The live captions are better than nothing: keep them, and say why they weren't replaced.
-                lib.update(id) {
-                    $0.transcript = TranscriptInfo(status: .done, progress: 1, error: "Kept the live captions: transcribing the recording didn't work: \(m)",
-                                                   languages: live.languages, segmentCount: live.segments.count, engine: live.engine)
-                }
-                if let r = lib.get(id) { TranscriptStore.writeSubtitleFiles(r) }
-            } else {
-                lib.update(id) { $0.transcript = TranscriptInfo(status: .failed, error: m, engine: "apple") }
-            }
-        }
+        func fail(_ m: String) { transcriptNotMade(id, m) }
         if let why = Transcriber.availability.reason { return fail(why) }
         guard rec.hasRawFile else { return fail("The raw capture isn't on this Mac, so it can't be transcribed.") }
         let chosen = Transcriber.tracks(hasSystem: rec.hasSystem, hasMic: rec.hasMic, which: tracks ?? s.transcribeTracks)
@@ -231,9 +215,34 @@ final class Pipeline: ObservableObject {
                 do { try await TranscriptStore.embed(r) } catch { lib.update(id) { $0.transcript?.error = error.localizedDescription } }
             }
         } catch is CancellationError {
-            fail("Cancelled")
+            transcriptNotMade(id, "Cancelled", cancelled: true)
         } catch {
             fail(error.localizedDescription)
+        }
+    }
+
+    /// No transcript was made (`m` says why). A transcript made before stays in use: its captions are still right, so
+    /// it keeps "done" and the error says what went wrong this time. Without one, the live captions are better than
+    /// nothing: they're kept, with the reason. Otherwise the transcript failed.
+    private func transcriptNotMade(_ id: UUID, _ m: String, cancelled: Bool = false) {
+        guard let r = lib.get(id) else { return }
+        switch TranscriptStore.fallback(r) {
+        case .earlier(let old):
+            lib.update(id) {
+                $0.transcript = TranscriptInfo(status: .done, progress: 1,
+                                               error: cancelled ? "Transcribing again was cancelled" : "Transcribing again didn't work: \(m)",
+                                               languages: old.languages, segmentCount: old.segments.count, engine: old.engine)
+            }
+        case .live(let live):
+            lib.update(id) {
+                $0.transcript = TranscriptInfo(status: .done, progress: 1,
+                                               error: cancelled ? "Kept the live captions: the transcript was cancelled"
+                                                                : "Kept the live captions: transcribing the recording didn't work: \(m)",
+                                               languages: live.languages, segmentCount: live.segments.count, engine: live.engine)
+            }
+            if let r = lib.get(id) { TranscriptStore.writeSubtitleFiles(r) }
+        case .none:
+            lib.update(id) { $0.transcript = TranscriptInfo(status: .failed, error: m, engine: "apple") }
         }
     }
 

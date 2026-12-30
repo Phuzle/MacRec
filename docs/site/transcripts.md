@@ -31,7 +31,7 @@ MacRec can also show what's said while you record. Turn on **Live captions** in 
 - They run only while recording: not during the countdown, not while paused, and not from a muted microphone.
 - They use the language and the tracks set below. If the language's speech model isn't on your Mac yet, it downloads when you turn captions on, and the menu shows how far it is.
 
-The captions are kept in the recording's folder as `transcript.live.json` while you record. After the recording, the transcript made from the recording replaces them, as it is more accurate. With **Transcribe new recordings** off, the live captions become the recording's transcript instead, and follow the export's trim and cut silences like any transcript. If transcribing after the recording fails, MacRec keeps the live captions and says so.
+The captions are kept in the recording's folder as `transcript.live.json` while you record. After the recording, the transcript made from the recording replaces them, as it is more accurate. With **Transcribe new recordings** off, the live captions become the recording's transcript instead, and follow the export's trim and cut silences like any transcript. If transcribing after the recording fails, or you cancel the export before it runs, MacRec keeps the live captions and says so.
 
 Live captions take little of the Mac: about 3% of one core for both tracks on an M5, also next to the [export while recording](processing.md). So they run on battery too; **Only on power** applies to the export while recording only.
 

@@ -41,6 +41,7 @@ struct Recording: Codable, Identifiable, Equatable {
     var transcript: TranscriptInfo?    // nil = never transcribed; the text is in transcript.json
     var exportSegments: [Processor.Segment]?   // the raw parts the export kept, in order (for mapping captions)
     var sidecars: [Sidecar]?           // caption files uploaded next to the video
+    var startedBy: AgentRef?           // an AI agent asked for this recording (Agents/)
 
     var base: String?                  // parent folder at recording time; nil = the default ~/Movies/MacRec
     var dir: URL { (base.map { URL(fileURLWithPath: $0) } ?? Paths.defaultRecordings).appendingPathComponent(folder) }

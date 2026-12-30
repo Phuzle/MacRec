@@ -463,10 +463,15 @@ struct HUDView: View {
     private var metaItems: [MetaItem] {
         var items: [MetaItem] = []
         let dim = Color.white.opacity(0.5)
+        // An AI agent asked for this recording: say for whom, first, so it's never mistaken for one of yours.
+        if let a = ctl.agentRun {
+            let help = "Recording for \(a.ref.app), an AI agent you allowed. Stop it any time."
+            items.append(MetaItem(id: "agent", symbol: "sparkles", text: "For \(a.ref.app)", color: Color(red: 0.78, green: 0.62, blue: 1), help: help, priority: 4))
+        }
         if let (text, color) = diskWarning {
             items.append(MetaItem(id: "disk", symbol: "internaldrive", text: text, color: color, help: text, priority: 3))
         }
-        if store.s.recordSystemAudio {
+        if ctl.agentRun?.systemAudio ?? store.s.recordSystemAudio {
             items.append(MetaItem(id: "sys", symbol: "speaker.wave.2.fill", color: dim, help: "Recording system audio", priority: 2))
         }
         if let w = ctl.micWarning, ctl.state == .recording, !ctl.micIsOff {

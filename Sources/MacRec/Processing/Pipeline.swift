@@ -17,6 +17,8 @@ final class Pipeline: ObservableObject {
     func afterRecording(_ id: UUID, skipExport: Bool = false) {
         var s = store.s
         if skipExport { s.autoProcess = false; s.transcribe = false }
+        // An agent's recording is uploaded only when the person at the Mac allows that upload (AgentTools.upload).
+        if lib.get(id)?.startedBy != nil { s.autoUpload = false }
         // A recording with no audio to transcribe is skipped quietly, not marked as failed.
         let hasAudio = lib.get(id).map { !Transcriber.tracks(hasSystem: $0.hasSystem, hasMic: $0.hasMic, which: s.transcribeTracks).isEmpty } ?? false
         let transcribe = s.transcribe && Transcriber.availability == .available && hasAudio

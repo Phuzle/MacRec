@@ -133,6 +133,14 @@ Secrets, such as the S3 secret key and the Google Drive client secret, are kept 
 
 Click a shortcut, then press the new keys. **Esc** keeps the old one. A shortcut needs at least one of ⌘, ⌥ or ⌃, and can add ⇧. These shortcuts work in every app, so pick keys that other apps don't use.
 
+## AI agents
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Let agents ask to record | Off | AI agents and the `macrec` command may ask to record or to upload their recordings. You allow each request in an overlay on the Mac. |
+
+This section also has the lines to add MacRec to an agent, the agents connected now (with **Disconnect**), and what agents asked for lately. See [AI agents and the command line](agents.md).
+
 ## Storage
 
 | Setting | Default | What it does |

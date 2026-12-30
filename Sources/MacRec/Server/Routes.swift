@@ -58,6 +58,10 @@ enum Routes {
             return APIJSON.response(try await Backend.runCleanup(b))
         }
 
+        // AI agents
+        api.get("agents") { _, _ in APIJSON.response(await Backend.agents()) }
+        api.post("agents/:id/disconnect") { _, ctx in APIJSON.response(try await Backend.disconnectAgent(try ctx.parameters.require("id"))) }
+
         // Folders
         api.post("folders/recordings/choose") { _, _ in APIJSON.response(try await Backend.chooseRecordingsFolder()) }
         api.post("folders/:which/reveal") { _, ctx in APIJSON.response(try await Backend.revealFolder(try ctx.parameters.require("which"))) }

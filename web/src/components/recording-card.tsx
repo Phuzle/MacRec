@@ -6,6 +6,7 @@ import {
   LinkIcon,
   MicIcon,
   RefreshCwIcon,
+  SparklesIcon,
   StarIcon,
   Trash2Icon,
   Volume2Icon,
@@ -136,6 +137,14 @@ export function RecordingCard({
             {r.hasMic && <MicIcon aria-label="Microphone" className="size-3" />}
             {r.hasSystem && (
               <Volume2Icon aria-label="System audio" className="size-3" />
+            )}
+            {r.startedBy && (
+              <SparklesIcon
+                aria-label={`Recorded for ${r.startedBy.app}`}
+                className="size-3 text-primary"
+              >
+                <title>{`Recorded for ${r.startedBy.app}, an AI agent`}</title>
+              </SparklesIcon>
             )}
           </span>
         </div>

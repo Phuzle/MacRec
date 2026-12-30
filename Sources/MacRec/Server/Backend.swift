@@ -341,8 +341,15 @@ enum Backend {
 
     static func upload(_ id: String, _ b: UploadBody) throws -> RecordingDTO {
         let r = try recording(id)
+        let targets = try uploadTargets(r, destinations: b.destinations)
+        pipeline.upload(r.id, destinations: b.destinations == nil ? nil : targets)
+        return try get(id)
+    }
+
+    /// Checks that a recording can be uploaded to `destinations` (nil: every destination turned on), and returns them.
+    static func uploadTargets(_ r: Recording, destinations: [String]?) throws -> [UploadTarget] {
         var targets: [UploadTarget]?
-        if let d = b.destinations {
+        if let d = destinations {
             let t = d.compactMap(UploadTarget.init(destination:))
             guard t.count == d.count, !t.isEmpty else { throw SettingsMapping.bad("destinations", "must list \"drive\" and/or \"s3\"") }
             targets = Array(NSOrderedSet(array: t).array as! [UploadTarget])
@@ -359,8 +366,16 @@ enum Backend {
         }
         guard !pipeline.isBusy(r.id) else { throw APIError.busy() }
         guard r.hasLocalFile else { throw APIError(.bad_request, "This recording isn't on this Mac.", fix: "Download it first.") }
-        pipeline.upload(r.id, destinations: targets)
-        return try get(id)
+        return chosen
+    }
+
+    /// "Google Drive", "S3 bucket media".
+    static func destinationName(_ t: UploadTarget) -> String {
+        switch t {
+        case .drive: return "Google Drive"
+        case .s3: return store.s.s3Bucket.isEmpty ? "S3" : "S3 bucket \(store.s.s3Bucket)"
+        case .none: return "nowhere"
+        }
     }
 
     static func download(_ id: String) throws -> RecordingDTO {

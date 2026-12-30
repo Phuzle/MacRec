@@ -33,6 +33,8 @@ export interface Recording {
   links: Partial<Record<Destination, string>>
   shareLink: string | null
   transcript: TranscriptInfo | null
+  // An AI agent (or the macrec command) asked for this recording.
+  startedBy: { app: string; client: string | null } | null
   media: {
     final: string | null
     raw: string | null
@@ -216,6 +218,7 @@ export interface Settings {
   transcribeLanguage: string | null
   transcribeTracks: TranscribeTracks
   liveCaptions: boolean // captions in the HUD while recording (macOS 26+)
+  agentsEnabled: boolean // AI agents and the macrec command may ask to record
   // Storage
   deleteRawAfterDays: number | null
   // App
@@ -288,6 +291,34 @@ export interface EventMap {
   settings: Settings
   driveConnect: { ok: boolean; message: string }
   navigate: { path: string; nonce: string }
+  agents: Agents
+}
+
+// GET /api/agents: Settings › AI agents.
+export interface AgentSession {
+  id: string
+  app: string
+  detail: string // the code signature and the app it runs in
+  signed: boolean
+  client: string | null // what it calls itself
+  since: string
+  allowedUntilDisconnect: boolean
+  recording: boolean
+}
+export interface AgentActivity {
+  at: string
+  app: string
+  client: string | null
+  action: string
+  outcome: string
+  detail: string | null
+}
+export interface Agents {
+  enabled: boolean
+  command: string
+  executable: string
+  connected: AgentSession[]
+  activity: AgentActivity[]
 }
 export type EventName = keyof EventMap
 export const eventNames: EventName[] = [
@@ -301,6 +332,7 @@ export const eventNames: EventName[] = [
   "settings",
   "driveConnect",
   "navigate",
+  "agents",
 ]
 
 // ApiError is an answer that was not 2xx: the server's message in plain
@@ -436,6 +468,9 @@ export const api = {
   driveDisconnect: () => request<Settings>("POST", "/api/drive/disconnect"),
   test: (dest: Destination) =>
     request<{ ok: boolean; message: string }>("POST", `/api/test/${dest}`),
+  agents: () => request<Agents>("GET", "/api/agents"),
+  disconnectAgent: (id: string) =>
+    request<Agents>("POST", `/api/agents/${enc(id)}/disconnect`),
   storage: () => request<Storage>("GET", "/api/storage"),
   cleanup: () => request<CleanupOffer>("GET", "/api/storage/cleanup"),
   runCleanup: (body: {

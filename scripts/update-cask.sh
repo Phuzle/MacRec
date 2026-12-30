@@ -21,6 +21,8 @@ cask "macrec" do
   depends_on macos: :sequoia
 
   app "MacRec.app"
+  # The command line (`macrec record`, `macrec setup`…): the app's own executable, linked into Homebrew's bin.
+  binary "#{appdir}/MacRec.app/Contents/MacOS/MacRec", target: "macrec"
 
   # Releases aren't notarized (no Developer ID yet). Without this, Gatekeeper
   # refuses to open the app Homebrew downloaded.

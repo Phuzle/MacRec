@@ -1,4 +1,5 @@
 import * as React from "react"
+import { AnimatePresence, motion } from "motion/react"
 import {
   CircleIcon,
   LayoutGridIcon,
@@ -25,7 +26,8 @@ import { api, type Recording, type SearchHit } from "@/lib/api"
 import { plural, shortcutKeys } from "@/lib/format"
 import { asFilter, counts, filterLabel, filters, visible } from "@/lib/library"
 import { setSearchParams, useSearchParam } from "@/lib/router"
-import { useReveal } from "@/lib/motion"
+import { useFresh, useListMotion } from "@/lib/list-motion"
+import { morph, useReveal } from "@/lib/motion"
 import { useLive } from "@/lib/use-live"
 import { cn } from "@/lib/utils"
 import { useRecordingActions } from "@/lib/use-recording-actions"
@@ -86,6 +88,8 @@ export function LibraryPage() {
   const n = items ? counts(items) : undefined
   const shown = items ? visible(items, filter, deferred, said) : undefined
   const reveal = useReveal(!!shown)
+  const { stagger, motionFor } = useListMotion(shown, view)
+  const fresh = useFresh(items)
 
   return (
     <>
@@ -157,7 +161,7 @@ export function LibraryPage() {
           type="single"
           className="rounded-full p-0.5 well"
           value={view}
-          onValueChange={(v) => v && setView(v as View)}
+          onValueChange={(v) => v && morph(() => setView(v as View))}
           aria-label="View"
         >
           <ToggleGroupItem
@@ -197,7 +201,10 @@ export function LibraryPage() {
         />
       ) : view === "list" ? (
         <RecordingList
-          className={reveal}
+          className={stagger ? undefined : reveal}
+          stagger={stagger}
+          motionFor={motionFor}
+          fresh={fresh}
           items={shown}
           actions={cardActions}
           canUpload={canUpload}
@@ -206,19 +213,23 @@ export function LibraryPage() {
       ) : (
         <div
           className={cn(
-            "grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4",
-            reveal
+            "relative grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4",
+            !stagger && reveal
           )}
         >
-          {shown.map((r) => (
-            <RecordingCard
-              key={r.id}
-              recording={r}
-              actions={cardActions}
-              canUpload={canUpload}
-              said={said.get(r.id)?.snippet}
-            />
-          ))}
+          <AnimatePresence mode="popLayout" initial={stagger}>
+            {shown.map((r) => (
+              <motion.div key={r.id} className="min-w-0" {...motionFor(r)}>
+                <RecordingCard
+                  recording={r}
+                  actions={cardActions}
+                  canUpload={canUpload}
+                  said={said.get(r.id)?.snippet}
+                  className={fresh.has(r.id) ? "motion-highlight" : undefined}
+                />
+              </motion.div>
+            ))}
+          </AnimatePresence>
         </div>
       )}
 
@@ -264,7 +275,7 @@ function useTranscriptSearch(q: string) {
 }
 const empty = new Map<string, SearchHit>()
 
-type View = "cards" | "list"
+export type View = "cards" | "list"
 
 // useView: cards or list, remembered in this browser.
 function useView(): [View, (v: View) => void] {

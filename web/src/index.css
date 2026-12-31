@@ -15,6 +15,8 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  /* A small overshoot, for something that snaps into place. */
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 :root {
   --motion-exit: 120ms;
@@ -549,5 +551,62 @@
   from {
     opacity: 0;
     transform: translateY(var(--motion-rise));
+  }
+}
+
+/* A recording that just arrived: a ring that comes up, holds a moment and
+   goes. Cards get a ring, list rows a tint. */
+.motion-highlight::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 2px var(--primary),
+    0 0 28px -6px var(--primary);
+  opacity: 0;
+  animation:
+    motion-fade-in var(--motion-base) var(--ease-out) forwards,
+    motion-fade-out 400ms var(--ease-in) 1.6s forwards;
+}
+tr.motion-highlight {
+  position: relative;
+}
+tr.motion-highlight::after {
+  box-shadow: inset 2px 0 0 var(--primary);
+  background: color-mix(in oklab, var(--primary) 10%, transparent);
+}
+@keyframes motion-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Progress that is still going: a soft light runs along the filled part.
+   It stops with reduced motion (the base rule ends it at once). */
+.motion-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.motion-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(255 255 255 / 0.45),
+    transparent
+  );
+  transform: translateX(-100%);
+  animation: motion-shimmer 1.8s var(--ease-in-out) infinite;
+}
+@keyframes motion-shimmer {
+  to {
+    transform: translateX(100%);
   }
 }

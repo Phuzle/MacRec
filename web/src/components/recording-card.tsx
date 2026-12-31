@@ -11,6 +11,7 @@ import {
   Volume2Icon,
 } from "lucide-react"
 
+import { DoneCheck, JobBar, useJustDone } from "@/components/job-progress"
 import { StatusChip } from "@/components/status-chip"
 import { Button } from "@/components/ui/button"
 import {
@@ -40,19 +41,24 @@ export function RecordingCard({
   actions,
   canUpload,
   said,
+  className,
 }: {
   recording: Recording
   actions: CardActions
   canUpload: boolean
   // what was said that matched the library's search
   said?: string
+  className?: string
 }) {
   const href = `/recordings/${encodeURIComponent(r.id)}`
-  const busy = isBusy(r)
+  const done = useJustDone(r)
   return (
     <article
       aria-label={r.title}
-      className="group/card relative flex min-w-0 lift-hover flex-col gap-2.5 rounded-2xl p-1.5 pb-3 glass"
+      className={cn(
+        "group/card relative flex min-w-0 lift-hover flex-col gap-2.5 rounded-2xl p-1.5 pb-3 glass",
+        className
+      )}
     >
       <div
         data-shared-media={r.id}
@@ -69,21 +75,8 @@ export function RecordingCard({
         <span className="pointer-events-none absolute right-2 bottom-2 rounded-md bg-black/70 px-1.5 py-0.5 text-xs font-medium text-white tabular-nums">
           {duration(r.duration)}
         </span>
-        {busy && (
-          <div
-            className="absolute inset-x-0 bottom-0 h-1 bg-white/15"
-            role="progressbar"
-            aria-label={`${r.title}: progress`}
-            aria-valuenow={Math.round(r.progress * 100)}
-            aria-valuemin={0}
-            aria-valuemax={100}
-          >
-            <div
-              className="h-full bg-primary transition-[width] duration-300"
-              style={{ width: `${Math.round(r.progress * 100)}%` }}
-            />
-          </div>
-        )}
+        <JobBar recording={r} className="h-1" label={`${r.title}: progress`} />
+        <DoneCheck show={done} />
         <button
           type="button"
           onClick={() => actions.star(r)}

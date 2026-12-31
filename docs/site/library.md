@@ -40,6 +40,8 @@ The status shows where each recording is:
 | Downloading | Coming back from the cloud to this Mac |
 | Failed | The export failed, or MacRec quit in the middle. Open it to see why. |
 
+While a recording exports, uploads or downloads, a bar along the bottom of its thumbnail fills up; a green check shows on the thumbnail for a moment when it's done. A recording you just made appears at the top with a short highlight.
+
 When a recording failed, the sidebar shows how many failed, next to **Library**.
 
 **New recording** at the top starts a recording, in the mode chosen in [Settings › Recording](settings.md#recording).

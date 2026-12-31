@@ -1,10 +1,12 @@
 import { MicIcon, StarIcon, Volume2Icon } from "lucide-react"
+import { AnimatePresence, motion, type MotionProps } from "motion/react"
 
 import {
   recordingActions,
   Thumb,
   type CardActions,
 } from "@/components/recording-card"
+import { DoneCheck, JobBar, useJustDone } from "@/components/job-progress"
 import { StatusChip } from "@/components/status-chip"
 import { Button } from "@/components/ui/button"
 import {
@@ -12,7 +14,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { isBusy, type Recording } from "@/lib/api"
+import { type Recording } from "@/lib/api"
 import { bytes, duration, when } from "@/lib/format"
 import { Link } from "@/lib/router"
 import { cn } from "@/lib/utils"
@@ -25,12 +27,21 @@ export function RecordingList({
   actions,
   canUpload,
   said,
+  motionFor,
+  fresh,
+  stagger = false,
 }: {
   className?: string
   items: Recording[]
   actions: CardActions
   canUpload: boolean
   said?: ReadonlyMap<string, { snippet: string }>
+  // how each row comes, moves and goes (the library's list motion)
+  motionFor?: (r: Recording) => MotionProps
+  // recordings that just arrived, to highlight
+  fresh?: ReadonlySet<string>
+  // rows come in one after another the first time
+  stagger?: boolean
 }) {
   return (
     <div className={cn("overflow-x-auto rounded-2xl glass", className)}>
@@ -51,15 +62,19 @@ export function RecordingList({
           </tr>
         </thead>
         <tbody>
-          {items.map((r) => (
-            <Row
-              key={r.id}
-              r={r}
-              actions={actions}
-              canUpload={canUpload}
-              said={said?.get(r.id)?.snippet}
-            />
-          ))}
+          <AnimatePresence initial={stagger}>
+            {items.map((r) => (
+              <Row
+                key={r.id}
+                r={r}
+                actions={actions}
+                canUpload={canUpload}
+                said={said?.get(r.id)?.snippet}
+                motion={motionFor?.(r)}
+                highlight={fresh?.has(r.id)}
+              />
+            ))}
+          </AnimatePresence>
         </tbody>
       </table>
     </div>
@@ -71,16 +86,26 @@ function Row({
   actions,
   canUpload,
   said,
+  motion: rowMotion,
+  highlight,
 }: {
   r: Recording
   actions: CardActions
   canUpload: boolean
   said?: string
+  motion?: MotionProps
+  highlight?: boolean
 }) {
   const href = `/recordings/${encodeURIComponent(r.id)}`
-  const busy = isBusy(r)
+  const done = useJustDone(r)
   return (
-    <tr className="group/row border-t border-border hover:bg-foreground/[0.03]">
+    <motion.tr
+      {...rowMotion}
+      className={cn(
+        "group/row border-t border-border hover:bg-foreground/[0.03]",
+        highlight && "motion-highlight"
+      )}
+    >
       <td className="px-3 py-2">
         <Link
           href={href}
@@ -90,14 +115,8 @@ function Row({
           className="media-ground relative block aspect-video w-24 overflow-hidden rounded-lg ring-1 ring-white/10"
         >
           <Thumb recording={r} />
-          {busy && (
-            <span className="absolute inset-x-0 bottom-0 h-0.5 bg-white/15">
-              <span
-                className="block h-full bg-primary"
-                style={{ width: `${Math.round(r.progress * 100)}%` }}
-              />
-            </span>
-          )}
+          <JobBar recording={r} className="h-0.5" />
+          <DoneCheck show={done} className="size-6" />
         </Link>
       </td>
       <td className="w-full max-w-0 px-2 py-2">
@@ -154,7 +173,7 @@ function Row({
           ))}
         </div>
       </td>
-    </tr>
+    </motion.tr>
   )
 }
 

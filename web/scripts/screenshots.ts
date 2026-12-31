@@ -71,6 +71,14 @@ async function settle(page: Page) {
           })
       )
     )
+    // Entrances (cards, fades) finish first; the ones that loop (the
+    // recording light, progress) never do, so they don't count.
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+        .map((a) => a.finished.catch(() => {}))
+    )
   })
   await page.waitForTimeout(400)
 }

@@ -266,3 +266,26 @@ enum SpikeKit {
         if let d = try? JSONSerialization.data(withJSONObject: clean(obj), options: [.prettyPrinted, .sortedKeys]) { try? d.write(to: url) }
     }
 }
+
+extension SpikeKit {
+    /// A script-independent key for comparing Hindi written in Devanagari with Hindi written in Latin letters:
+    /// transliterated to Latin (ICU), accents removed, lowercased, then only the consonants kept (romanizations
+    /// differ mostly in vowels: "yah" / "yeh", the inherent "a").
+    static func skeleton(_ s: String) -> [Character] {
+        let latin = (s.applyingTransform(StringTransform("Any-Latin"), reverse: false) ?? s)
+            .applyingTransform(.stripDiacritics, reverse: false)?.lowercased() ?? s.lowercased()
+        return latin.filter { $0.isLetter && $0.isASCII && !"aeiou".contains($0) }
+    }
+
+    /// Character edit distance and reference length.
+    static func charErrors(ref: [Character], hyp: [Character]) -> (errors: Int, chars: Int) {
+        if ref.isEmpty { return (hyp.count, 0) }
+        var prev = Array(0...hyp.count), cur = [Int](repeating: 0, count: hyp.count + 1)
+        for i in 1...ref.count {
+            cur[0] = i
+            if !hyp.isEmpty { for j in 1...hyp.count { cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ref[i - 1] == hyp[j - 1] ? 0 : 1)) } }
+            swap(&prev, &cur)
+        }
+        return (prev[hyp.count], ref.count)
+    }
+}

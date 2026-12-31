@@ -226,6 +226,23 @@ enum LangBench {
             }
             text += "| \(k) | " + cells.joined(separator: " | ") + " |\n"
         }
+        // The same, script-independent: consonant skeletons after transliteration to Latin (Apple's hi-IN writes
+        // Hindi in Latin letters; the references are Devanagari).
+        text += "\nScript-independent CER (%): both sides transliterated to Latin, accents and vowels dropped.\n\n| option | " + ["hi", "en", "hinglish"].joined(separator: " | ") + " |\n|---|---|---|---|\n"
+        for k in keys {
+            var cells: [String] = []
+            for lang in ["hi", "en", "hinglish"] {
+                var e = 0, n = 0
+                for (i, ref) in refs.enumerated() where ref.lang == lang {
+                    let h = hyp[i]?[k]?.joined(separator: " ") ?? ""
+                    let c = SpikeKit.charErrors(ref: SpikeKit.skeleton(ref.text), hyp: SpikeKit.skeleton(h))
+                    e += c.errors; n += c.chars
+                }
+                let cer = n > 0 ? 100 * Double(e) / Double(n) : .nan
+                cells.append(SpikeKit.f(cer, 1)); json["\(k).\(lang).cer"] = cer
+            }
+            text += "| \(k) | " + cells.joined(separator: " | ") + " |\n"
+        }
         text += "\ntinylid (en, hi): "
         for (lang, c) in lidRight.sorted(by: { $0.key < $1.key }) {
             text += "\(lang) right \(c.0)/\(c.1) (\(SpikeKit.f(100 * Double(c.0) / Double(max(c.1, 1)), 0))%); "

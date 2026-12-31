@@ -21,7 +21,10 @@ output live outside the repo (`<spike dir>` below); nothing from real recordings
    Hinglish turn Hindi. The Hindi model (hi-mr-ur) is the best option for Hinglish (44 % WER against 90–96 % for English
    models) and is also usable on English (18 % WER vs 12 %), so "tinylid → that model" is the rule. tinyasr gives **no
    per-word or per-turn score** (results are only text, start, end, join), so a model can't be picked by score after
-   the fact. Apple's hi-IN SpeechTranscriber is supported here but **not installed**, so it was not measured.
+   the fact. Apple's hi-IN SpeechTranscriber writes Hindi in **Latin letters** ("yeh report Iraq ke prati…"), so its
+   WER against Devanagari references is meaningless (~100 %). On a script-independent score (both sides transliterated,
+   accents and vowels dropped, character error rate) it trails tinyasr on Hindi (18.9 % vs 5.7 %), matches it on
+   Hinglish (34.7 % vs 33.8 %; 36.2 % vs 43.5 % on diarized turns) and does well on English (8.1 %).
 4. **Live translation fast enough for captions: yes.** tinytranslate needs 19–22 ms per line (p95 ≤ 40 ms), Apple's
    on-device Translation 460–560 ms (p95 ≤ 930 ms). Captions alone: final text 0.98 s behind the audio; with a line
    translated every 3 s on the side: 0.97 s with either engine. Apple scores higher (chrF 64.8 vs 55.5 Hindi → English,
@@ -39,8 +42,8 @@ output live outside the repo (`<spike dir>` below); nothing from real recordings
   for 1 (1:1 call) and 2 for 3 (4-person call), with live DER 27–58 % (dihard3). The `callhome` variant found 3 of 3
   (DER 45.9 %), and `ami` found 3 of 3 (DER 36.8 %, but it is trained on AMI, so that number is flattering). Offline
   diarization after the recording is the dependable path; live numbering doesn't line up with the offline numbering.
-- Apple hi-IN speech wasn't installed (and `mul-IN` is offered too); installing it is a system download, so it was
-  left alone.
+- Apple hi-IN speech (installed for this run) outputs romanized Hindi, not Devanagari; a product would need to
+  transliterate one way or the other to mix it with tinyasr. `mul-IN` is also offered and wasn't tried.
 - AMI labels are utterance spans, which count pauses inside an utterance as speech; most DER below is *miss*.
   *Confusion* is the separation number.
 - Hinglish references (MUCS) write Hindi words in Devanagari and English words in Latin script; a model that writes
@@ -124,17 +127,29 @@ WER %, reference turns:
 |---|---|---|---|
 | tiny-hi | 12.6 | 17.7 | 44.4 |
 | tiny-en | 100.0 | 11.9 | 95.7 |
+| apple-hi | 100.4 | 13.2 | 93.2 |
 | apple-en | 101.4 | 10.1 | 91.3 |
 | auto | 12.6 | 11.9 | 44.4 |
+
+Script-independent CER % (both sides transliterated to Latin; accents and vowels dropped):
+
+| option | Hindi | English | Hinglish |
+|---|---|---|---|
+| tiny-hi | 5.7 | 7.5 | 33.8 |
+| tiny-en | 91.7 | 4.7 | 84.1 |
+| apple-hi | 18.9 | 8.1 | 34.7 |
+| apple-en | 38.0 | 5.7 | 48.1 |
+| auto | 5.7 | 4.7 | 33.8 |
 
 tinylid: Hindi 100% right, English 100% right; Hinglish turns → {'hi': 16}
 
 | model | load s | RAM MiB | RTF (of speech) |
 |---|---|---|---|
-| apple-en | 0.00 | - | 0.0132 |
-| tiny-en | 0.07 | 0 | 0.0054 |
-| tiny-hi | 0.08 | 18 | 0.0098 |
-| tinylid | 0.01 | 14 | 0.0021 |
+| apple-en | 0.00 | - | 0.0133 |
+| apple-hi | 0.00 | - | 0.0179 |
+| tiny-en | 0.11 | 0 | 0.0053 |
+| tiny-hi | 0.11 | 17 | 0.0095 |
+| tinylid | 0.01 | 13 | 0.0019 |
 
 WER %, diarized turns:
 
@@ -142,17 +157,29 @@ WER %, diarized turns:
 |---|---|---|---|
 | tiny-hi | 18.7 | 19.5 | 51.2 |
 | tiny-en | 100.0 | 15.4 | 94.2 |
+| apple-hi | 100.0 | 16.5 | 90.8 |
 | apple-en | 100.8 | 11.9 | 89.9 |
 | auto | 18.7 | 15.4 | 51.2 |
+
+Script-independent CER % (both sides transliterated to Latin; accents and vowels dropped):
+
+| option | Hindi | English | Hinglish |
+|---|---|---|---|
+| tiny-hi | 11.2 | 9.7 | 43.5 |
+| tiny-en | 93.4 | 8.7 | 81.5 |
+| apple-hi | 25.2 | 11.5 | 36.2 |
+| apple-en | 42.9 | 8.4 | 52.1 |
+| auto | 11.2 | 8.7 | 43.5 |
 
 tinylid: Hindi 100% right, English 100% right; Hinglish turns → {'hi': 21}
 
 | model | load s | RAM MiB | RTF (of speech) |
 |---|---|---|---|
-| apple-en | 0.00 | - | 0.0181 |
-| tiny-en | 0.11 | 0 | 0.0074 |
-| tiny-hi | 0.12 | 18 | 0.0121 |
-| tinylid | 0.01 | 3 | 0.0024 |
+| apple-en | 0.00 | - | 0.0179 |
+| apple-hi | 0.00 | - | 0.0239 |
+| tiny-en | 0.07 | 0 | 0.0073 |
+| tiny-hi | 0.07 | 16 | 0.0111 |
+| tinylid | 0.01 | 2 | 0.0021 |
 
 ### Translation (one line at a time)
 

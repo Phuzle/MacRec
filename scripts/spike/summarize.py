@@ -124,6 +124,11 @@ for t in ["ref", "diar"]:
     w("| option | Hindi | English | Hinglish |\n|---|---|---|---|")
     for k in ["tiny-hi", "tiny-en", "apple-hi", "apple-en", "auto"]:
         if f"{k}.hi" in s: w(f"| {k} | {num(s.get(f'{k}.hi'), 1)} | {num(s.get(f'{k}.en'), 1)} | {num(s.get(f'{k}.hinglish'), 1)} |")
+    if any(f"{k}.hi.cer" in s for k in ["tiny-hi"]):
+        w("\nScript-independent CER % (both sides transliterated to Latin; accents and vowels dropped):\n")
+        w("| option | Hindi | English | Hinglish |\n|---|---|---|---|")
+        for k in ["tiny-hi", "tiny-en", "apple-hi", "apple-en", "auto"]:
+            if f"{k}.hi.cer" in s: w(f"| {k} | {num(s.get(f'{k}.hi.cer'), 1)} | {num(s.get(f'{k}.en.cer'), 1)} | {num(s.get(f'{k}.hinglish.cer'), 1)} |")
     w(f"\ntinylid: Hindi {pct(s.get('lid.hi'), 0)}% right, English {pct(s.get('lid.en'), 0)}% right; Hinglish turns → {s.get('lid.hinglish')}\n")
     w("| model | load s | RAM MiB | RTF (of speech) |\n|---|---|---|---|")
     for k, v in sorted(j["stats"].items()):

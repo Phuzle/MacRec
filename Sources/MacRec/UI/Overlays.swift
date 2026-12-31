@@ -14,18 +14,63 @@ final class RegionView: NSView {
     var onDone: ((CGRect?) -> Void)?
     private var start: NSPoint?
     private var current: NSRect = .zero
+    /// The selection's outline, a layer of its own so it can spring when the selection lands.
+    private let outline = CAShapeLayer()
+    /// Answered once: the window still takes events while it fades out.
+    private var finished = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        outline.fillColor = nil
+        outline.strokeColor = NSColor.systemRed.cgColor
+        outline.lineWidth = 2
+        layer?.addSublayer(outline)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
 
     override var acceptsFirstResponder: Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
-    override func mouseDown(with e: NSEvent) { start = convert(e.locationInWindow, from: nil); current = .zero; needsDisplay = true }
+    override func mouseDown(with e: NSEvent) {
+        guard !finished else { return }
+        start = convert(e.locationInWindow, from: nil); current = .zero; place(); needsDisplay = true
+    }
     override func mouseDragged(with e: NSEvent) {
-        guard let s = start else { return }
+        guard let s = start, !finished else { return }
         let p = convert(e.locationInWindow, from: nil)
         current = NSRect(x: min(s.x, p.x), y: min(s.y, p.y), width: abs(p.x - s.x), height: abs(p.y - s.y))
+        place()
         needsDisplay = true
     }
-    override func mouseUp(with e: NSEvent) { onDone?(current.width > 40 && current.height > 40 ? current : nil) }
-    override func keyDown(with e: NSEvent) { if e.keyCode == 53 { onDone?(nil) } }
+    override func mouseUp(with e: NSEvent) {
+        guard !finished else { return }
+        guard current.width > 40, current.height > 40 else { finish(nil); return }
+        let r = current
+        finished = true
+        guard !Motion.reduced else { onDone?(r); return }
+        // The selection lands: its outline overshoots a touch and settles, then the window goes.
+        let spring = CASpringAnimation(keyPath: "transform.scale")
+        spring.fromValue = 1.035; spring.toValue = 1
+        spring.mass = 1; spring.stiffness = 420; spring.damping = 16
+        spring.duration = spring.settlingDuration
+        outline.add(spring, forKey: "snap")
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.base) { [weak self] in self?.onDone?(r) }
+    }
+    override func keyDown(with e: NSEvent) { if e.keyCode == 53 { finish(nil) } }
+
+    private func finish(_ r: CGRect?) {
+        guard !finished else { return }
+        finished = true
+        onDone?(r)
+    }
+
+    /// Moves the outline to the selection, at once (no implicit layer animation while dragging).
+    private func place() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        outline.frame = current
+        outline.path = current.width > 0 ? CGPath(rect: CGRect(origin: .zero, size: current.size), transform: nil) : nil
+        CATransaction.commit()
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.black.withAlphaComponent(0.35).setFill(); bounds.fill()
@@ -37,8 +82,6 @@ final class RegionView: NSView {
             return
         }
         NSColor.clear.setFill(); current.fill(using: .copy)
-        NSColor.systemRed.setStroke()
-        let path = NSBezierPath(rect: current); path.lineWidth = 2; path.stroke()
         let label = "\(Int(current.width)) × \(Int(current.height))" as NSString
         label.draw(at: NSPoint(x: current.minX + 6, y: current.maxY + 6),
                    withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white])
@@ -57,13 +100,15 @@ enum RegionSelector {
             win.sharingType = .none; win.ignoresMouseEvents = false; win.hasShadow = false
             let v = RegionView(frame: NSRect(origin: .zero, size: screen.frame.size))
             v.onDone = { r in
-                win.orderOut(nil)
+                win.ignoresMouseEvents = true
+                Motion.fadeOut(win)
                 if let r { cont.resume(returning: (screen, CGRect(x: r.minX, y: screen.frame.height - r.maxY, width: r.width, height: r.height))) }
                 else { cont.resume(returning: nil) }
             }
             win.contentView = v
             NSApp.activate(ignoringOtherApps: true)
             win.makeKeyAndOrderFront(nil); win.makeFirstResponder(v)
+            Motion.fadeIn(win)
         }
     }
 }
@@ -87,6 +132,8 @@ final class HUDPanel: NSObject, NSWindowDelegate {
     private weak var ctl: RecorderController?
     private(set) var isDot = false
     private var stripWatch: AnyCancellable?
+    /// Whether the controls are in: they scale up as they come and down as they go.
+    private var presence = HUDPresence()
     /// The caption strip is showing: captions on, the strip open, while recording or paused.
     private var stripShown = false
     private var height: CGFloat { stripShown ? Self.size.height + Self.stripHeight : Self.size.height }
@@ -103,6 +150,7 @@ final class HUDPanel: NSObject, NSWindowDelegate {
             p.appearance = NSAppearance(named: .darkAqua)
             p.delegate = self
             panel = p
+            presence = HUDPresence()
             isDot = Profile.defaults.bool(forKey: Self.dotKey)
             stripShown = Self.wantsStrip(on: SettingsStore.shared.s.liveCaptions, open: LiveCaptions.shared.expanded, state: ctl.state)
             layout()
@@ -133,14 +181,18 @@ final class HUDPanel: NSObject, NSWindowDelegate {
         let f = p.frame
         let target = NSRect(x: f.minX, y: f.maxY - height, width: Self.size.width, height: height)
         let o = Self.clamped(target)
-        p.setFrame(NSRect(origin: o, size: target.size), display: true, animate: true)
+        p.setFrame(NSRect(origin: o, size: target.size), display: true, animate: !Motion.reduced)
         saveOrigin(o, height: target.height)
     }
 
     func hide() {
         stripWatch = nil
         saveWork?.cancel(); saveWork = nil
-        panel?.orderOut(nil); panel?.delegate = nil; panel = nil
+        guard let p = panel else { return }
+        p.delegate = nil; panel = nil
+        p.ignoresMouseEvents = true
+        withAnimation(Motion.leave()) { presence.shown = false }
+        Motion.fadeOut(p)
     }
 
     func setDot(_ on: Bool) {
@@ -153,15 +205,22 @@ final class HUDPanel: NSObject, NSWindowDelegate {
 
     private func layout() {
         guard let p = panel, let ctl else { return }
+        presence.shown = Motion.reduced
         if isDot {
             p.contentView = NSHostingView(rootView: HUDDot(ctl: ctl, onOpen: { [weak self] in self?.setDot(false) },
-                                                           onMoved: { [weak self] in self?.settle() }))
+                                                           onMoved: { [weak self] in self?.settle() })
+                .modifier(HUDAppear(presence: presence, anchor: .center)))
             p.setFrame(NSRect(origin: Self.restoredOrigin(dot: true), size: Self.dotSize), display: true)
         } else {
-            p.contentView = NSHostingView(rootView: HUDView(ctl: ctl, onShrink: { [weak self] in self?.setDot(true) }))
+            p.contentView = NSHostingView(rootView: HUDView(ctl: ctl, onShrink: { [weak self] in self?.setDot(true) })
+                .modifier(HUDAppear(presence: presence, anchor: .top)))
             let size = NSSize(width: Self.size.width, height: height)
             p.setFrame(NSRect(origin: Self.restoredOrigin(dot: false, height: size.height), size: size), display: true)
         }
+        // In: the window fades up while the controls (or the dot) grow to size.
+        Motion.fadeIn(p)
+        let presence = presence
+        DispatchQueue.main.async { withAnimation(Motion.enter()) { presence.shown = true } }
     }
 
     // Moves arrive many times during a drag; settle (keep clear of the menu bar, dock the dot, save) once it stops.
@@ -180,9 +239,12 @@ final class HUDPanel: NSObject, NSWindowDelegate {
         var o = Self.clamped(p.frame)
         if isDot { o = Self.docked(NSRect(origin: o, size: p.frame.size)) }
         if o != p.frame.origin {
-            NSAnimationContext.runAnimationGroup { c in
-                c.duration = 0.18
-                p.animator().setFrameOrigin(o)
+            if Motion.reduced { p.setFrameOrigin(o) }
+            else {
+                NSAnimationContext.runAnimationGroup { c in
+                    c.duration = Motion.base; c.timingFunction = Motion.enterCurve
+                    p.animator().setFrameOrigin(o)
+                }
             }
         }
         if isDot { Profile.defaults.set(NSStringFromPoint(o), forKey: Self.dotOriginKey) }
@@ -236,6 +298,22 @@ final class HUDPanel: NSObject, NSWindowDelegate {
     }
 }
 
+/// Whether the HUD's content is in, for its scale as it comes and goes.
+@MainActor
+final class HUDPresence: ObservableObject {
+    @Published var shown = false
+}
+
+/// The HUD (or the dot) grows from a little smaller as it comes, and shrinks a touch as it goes; the window's fade
+/// does the rest. Nothing with Reduce motion.
+private struct HUDAppear: ViewModifier {
+    @ObservedObject var presence: HUDPresence
+    var anchor: UnitPoint
+    func body(content: Content) -> some View {
+        content.scaleEffect(presence.shown ? 1 : 0.94, anchor: anchor)
+    }
+}
+
 /// Drags the window from anywhere the SwiftUI controls don't take the click.
 private struct WindowDragArea: NSViewRepresentable {
     final class DragView: NSView {
@@ -285,6 +363,8 @@ struct HUDDot: View {
         ZStack {
             if case .countdown(let n) = ctl.state {
                 Text("\(n)").font(.system(size: 18, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(.white)
+                    .contentTransition(.numericText(countsDown: true))
+                    .animation(Motion.change(), value: n)
             } else {
                 RecordLight(paused: ctl.state == .paused, size: 14)
             }
@@ -376,11 +456,15 @@ struct HUDView: View {
         VStack(spacing: 0) {
             controls
             if stripShown {
-                Rectangle().fill(.white.opacity(0.08)).frame(height: 1).padding(.horizontal, 14)
-                CaptionStrip(captions: captions, paused: ctl.state == .paused)
-                    .frame(width: HUDPanel.size.width, height: HUDPanel.stripHeight - 1)
+                VStack(spacing: 0) {
+                    Rectangle().fill(.white.opacity(0.08)).frame(height: 1).padding(.horizontal, 14)
+                    CaptionStrip(captions: captions, paused: ctl.state == .paused)
+                        .frame(width: HUDPanel.size.width, height: HUDPanel.stripHeight - 1)
+                }
+                .transition(.opacity)
             }
         }
+        .animation(Motion.change(), value: stripShown)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(WindowDragArea())
         .glassPanel(radius: 20)
@@ -403,6 +487,7 @@ struct HUDView: View {
                     .foregroundStyle(item.color)
                     .layoutPriority(item.priority)
                     .help(item.help).accessibilityElement(children: .combine).accessibilityLabel(item.help)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading)))
                 }
                 if LiveCaptions.available, store.s.liveCaptions, capturing {
                     Spacer(minLength: 0)
@@ -412,6 +497,7 @@ struct HUDView: View {
             .font(.system(size: 10.5))
             .frame(height: 13)
             .padding(.leading, 2)
+            .animation(Motion.change(), value: metaItems.map(\.id))
         }
         .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 7)
         .frame(width: HUDPanel.size.width, height: HUDPanel.size.height, alignment: .leading)
@@ -484,6 +570,8 @@ struct HUDView: View {
         case .countdown(let n):
             Text("\(n)").font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit())
                 .foregroundStyle(.white).frame(width: 24)
+                .contentTransition(.numericText(countsDown: true))
+                .animation(Motion.change(), value: n)
             Text("Starting…").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.7))
             Spacer(minLength: 0)
             deviceButtons
@@ -494,12 +582,19 @@ struct HUDView: View {
             Spacer(minLength: 0)
         default:
             let paused = ctl.state == .paused
+            // Paused is a state of its own: the light greys, the time and the waveform dim, the button turns to play.
             RecordLight(paused: paused)
+                .animation(Motion.change(), value: paused)
             Text(ctl.elapsedText).font(Font(Self.timerFont)).foregroundStyle(.white.opacity(paused ? 0.55 : 1))
+                .contentTransition(.numericText())
+                .animation(Motion.change(), value: ctl.elapsedText)
+                .animation(Motion.change(), value: paused)
                 .frame(width: Self.timerWidth, alignment: .leading)
                 .padding(.leading, 4)
             Waveform(levels: levels)
                 .frame(maxWidth: .infinity)
+                .opacity(paused ? 0.35 : 1)
+                .animation(Motion.change(), value: paused)
             Rectangle().fill(.white.opacity(0.12)).frame(width: 1, height: 20).padding(.horizontal, 2)
             deviceButtons
             iconButton(paused ? "play.fill" : "pause.fill", "\(paused ? "Resume" : "Pause") (\(store.s.pauseShortcut.display))") { ctl.togglePause() }
@@ -557,6 +652,8 @@ struct HUDView: View {
     private func iconButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 11, weight: .bold)).frame(width: 32, height: 32)
+                .contentTransition(Motion.reduced ? .identity : .symbolEffect(.replace))
+                .animation(Motion.change(Motion.fast), value: symbol)
         }
         .buttonStyle(RaisedButtonStyle())
         .help(help).accessibilityLabel(help)
@@ -584,10 +681,15 @@ struct CaptionStrip: View {
                         // The newest words matter most: a long line loses its start, not its end.
                         Text(line.text).lineLimit(1).truncationMode(.head)
                             .foregroundStyle(.white.opacity(line.settled ? 0.62 : 0.95))
+                            .animation(Motion.change(), value: line.settled)
                     }
+                    // A new line rises in under the last; the oldest rises away.
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)),
+                                            removal: .opacity.combined(with: .offset(y: -8))))
                 }
             }
         }
+        .animation(Motion.enter(), value: captions.lines.map(\.id))
         .font(.system(size: 13, weight: .medium))
         .opacity(paused ? 0.6 : 1)
         .padding(.horizontal, 16)

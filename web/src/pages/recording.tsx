@@ -16,10 +16,10 @@ import {
   RotateCcwIcon,
   StarIcon,
   Trash2Icon,
-  XIcon,
 } from "lucide-react"
 
 import { DeleteDialog } from "@/components/delete-dialog"
+import { JobPanel } from "@/components/job-progress"
 import { LogDialog } from "@/components/log-dialog"
 import { Facts, PageHeader } from "@/components/page"
 import { StatusChip } from "@/components/status-chip"
@@ -42,7 +42,6 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Progress } from "@/components/ui/progress"
 import {
   Select,
   SelectContent,
@@ -403,36 +402,22 @@ function RecordingView({
         </Alert>
       )}
 
-      {busy && (
-        <div
-          className="flex items-center gap-4 rounded-xl border p-3"
-          aria-live="polite"
-        >
-          <div className="min-w-0 flex-1">
-            <div className="mb-1.5 flex justify-between text-sm">
-              <span className="font-medium">
-                {r.status === "processing"
-                  ? "Exporting"
-                  : r.status === "uploading"
-                    ? "Uploading"
-                    : r.status === "downloading"
-                      ? "Downloading"
-                      : r.transcript?.status === "downloading"
-                        ? "Downloading the speech model"
-                        : "Transcribing"}
-              </span>
-              <span className="text-muted-foreground tabular-nums">
-                {Math.round(progress * 100)}%
-              </span>
-            </div>
-            <Progress value={progress * 100} aria-label="Progress" />
-          </div>
-          <Button variant="outline" size="sm" onClick={() => actions.cancel(r)}>
-            <XIcon />
-            Cancel
-          </Button>
-        </div>
-      )}
+      <JobPanel
+        recording={r}
+        progress={progress}
+        onCancel={() => actions.cancel(r)}
+        label={
+          r.status === "processing"
+            ? "Exporting"
+            : r.status === "uploading"
+              ? "Uploading"
+              : r.status === "downloading"
+                ? "Downloading"
+                : r.transcript?.status === "downloading"
+                  ? "Downloading the speech model"
+                  : "Transcribing"
+        }
+      />
 
       <div className="flex flex-col gap-3">
         <div

@@ -5,6 +5,11 @@ import { flushSync } from "react-dom"
 // This file holds what CSS can't do alone: page changes through the View
 // Transitions API, the shared recording picture, and reduced motion.
 
+// How to scroll something into view: smoothly, unless motion is reduced.
+export function scrollBehavior(): ScrollBehavior {
+  return prefersReducedMotion() ? "auto" : "smooth"
+}
+
 export function prefersReducedMotion() {
   return (
     typeof window !== "undefined" &&

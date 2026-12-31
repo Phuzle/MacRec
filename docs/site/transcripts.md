@@ -48,7 +48,7 @@ In **Settings › Transcripts**:
 
 ## On the recording's page
 
-The **Transcript** section lists what was said, line by line, and follows the video as it plays.
+The **Transcript** section lists what was said, line by line, and follows the video as it plays: the highlight moves to the line being said, and the list scrolls to keep it in view. A transcript made while the page is open shows its lines one after another.
 
 - Click a line's time to play from there.
 - Click **You** or **Others** to change who said it.

@@ -1,4 +1,5 @@
 import * as React from "react"
+import { motion } from "motion/react"
 import {
   CaptionsIcon,
   CircleAlertIcon,
@@ -52,6 +53,7 @@ import {
   type Edits,
 } from "@/lib/transcript"
 import { useFetch } from "@/lib/use-fetch"
+import { scrollBehavior, tokens } from "@/lib/motion"
 import { cn } from "@/lib/utils"
 
 // TranscriptPanel is the recording's transcript: it follows playback, a click
@@ -100,12 +102,17 @@ export function TranscriptPanel({
   }
   const t = saved ?? loaded ?? null
   const { data: engine } = useFetch(() => api.transcription(), [])
+  // A transcript made while this page is open arrives line by line; one
+  // that was there already just shows.
+  const [madeHere, setMadeHere] = React.useState(false)
+  if (!done && isTranscribing(r) && !madeHere) setMadeHere(true)
 
   return (
     <section aria-label="Transcript" className="flex flex-col gap-3">
       {t && done ? (
         <Loaded
           key={t.createdAt + String(t.edited)}
+          arrive={madeHere && !t.edited}
           recording={r}
           transcript={t}
           source={source}
@@ -278,6 +285,7 @@ function Loaded({
   onSaved,
   engine,
   defaultLanguage,
+  arrive = false,
 }: {
   recording: Recording
   transcript: Transcript
@@ -287,8 +295,10 @@ function Loaded({
   onSaved: (t: Transcript) => void
   engine: Transcription | undefined
   defaultLanguage: string | null
+  arrive?: boolean
 }) {
   const kept = source === "raw" ? null : t.exportKept
+  const tk = tokens()
   const [edits, setEdits] = React.useState<Edits>({})
   const [query, setQuery] = React.useState("")
   const [again, setAgain] = React.useState(false)
@@ -316,8 +326,19 @@ function Loaded({
       top < el.scrollTop ||
       top + row.offsetHeight > el.scrollTop + el.clientHeight
     )
-      el.scrollTo({ top: top - el.clientHeight / 3, behavior: "smooth" })
+      el.scrollTo({
+        top: top - el.clientHeight / 3,
+        behavior: scrollBehavior(),
+      })
   }, [active])
+  // Lines that arrive while the panel is open rise in, one after another,
+  // once: a search later shows its lines at once.
+  const [arriving, setArriving] = React.useState(arrive)
+  React.useEffect(() => {
+    if (!arriving) return
+    const id = setTimeout(() => setArriving(false), 1500)
+    return () => clearTimeout(id)
+  }, [arriving])
 
   const save = async () => {
     setSaving(true)
@@ -455,9 +476,10 @@ function Loaded({
         </div>
       )}
       {t.segments.length > 0 && (
-        <ol
+        <motion.ol
           ref={list}
-          className="relative flex max-h-96 flex-col overflow-y-auto rounded-xl border p-1"
+          layoutScroll
+          className="relative isolate flex max-h-96 flex-col overflow-y-auto rounded-xl border p-1"
           aria-label="Lines"
         >
           {shown.length === 0 && (
@@ -473,12 +495,26 @@ function Loaded({
                 data-index={i}
                 aria-current={i === active ? "true" : undefined}
                 className={cn(
-                  "group flex items-start gap-2 rounded-lg px-2 py-1.5",
-                  i === active && "bg-primary/10",
-                  cut && "opacity-50"
+                  "group relative flex items-start gap-2 rounded-lg px-2 py-1.5",
+                  cut && "opacity-50",
+                  arriving && "motion-line-in"
                 )}
+                style={
+                  arriving
+                    ? { animationDelay: `${Math.min(i, 12) * 30}ms` }
+                    : undefined
+                }
                 title={cut ? "Cut from the export" : undefined}
               >
+                {/* The highlight on the line being said slides to the next. */}
+                {i === active && (
+                  <motion.span
+                    aria-hidden
+                    layoutId={`${r.id}-active-line`}
+                    transition={{ duration: tk.base, ease: tk.easeOut }}
+                    className="absolute inset-0 -z-10 rounded-lg bg-primary/10"
+                  />
+                )}
                 <button
                   type="button"
                   className="mt-0.5 w-14 shrink-0 text-left font-mono text-xs text-muted-foreground tabular-nums hover:text-foreground"
@@ -515,7 +551,7 @@ function Loaded({
               </li>
             )
           })}
-        </ol>
+        </motion.ol>
       )}
       {dirty && (
         <div className="flex flex-wrap items-center justify-end gap-2">

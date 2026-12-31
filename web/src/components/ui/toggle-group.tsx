@@ -1,14 +1,19 @@
 import * as React from "react"
 import { type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
+import { motion } from "motion/react"
 import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui"
 
 import { toggleVariants } from "@/components/ui/toggle"
+import { tokens } from "@/lib/motion"
 
 const ToggleGroupContext = React.createContext<
   VariantProps<typeof toggleVariants> & {
     spacing?: number
     orientation?: "horizontal" | "vertical"
+    // A single-choice group with a value: the chosen item's background
+    // slides to the next one chosen.
+    indicator?: { id: string; value: string }
   }
 >({
   size: "default",
@@ -30,6 +35,11 @@ function ToggleGroup({
     spacing?: number
     orientation?: "horizontal" | "vertical"
   }) {
+  const id = React.useId()
+  const indicator =
+    props.type === "single" && typeof props.value === "string"
+      ? { id, value: props.value }
+      : undefined
   return (
     <ToggleGroupPrimitive.Root
       data-slot="toggle-group"
@@ -40,12 +50,14 @@ function ToggleGroup({
       style={{ "--gap": spacing } as React.CSSProperties}
       className={cn(
         "group/toggle-group flex w-fit flex-row items-center gap-[--spacing(var(--gap))] rounded-lg data-[size=sm]:rounded-[min(var(--radius-md),10px)] data-vertical:flex-col data-vertical:items-stretch",
+        // The sliding background sits under every item's label.
+        indicator && "isolate",
         className
       )}
       {...props}
     >
       <ToggleGroupContext.Provider
-        value={{ variant, size, spacing, orientation }}
+        value={{ variant, size, spacing, orientation, indicator }}
       >
         {children}
       </ToggleGroupContext.Provider>
@@ -62,6 +74,8 @@ function ToggleGroupItem({
 }: React.ComponentProps<typeof ToggleGroupPrimitive.Item> &
   VariantProps<typeof toggleVariants>) {
   const context = React.useContext(ToggleGroupContext)
+  const t = tokens()
+  const on = !!context.indicator && context.indicator.value === props.value
 
   return (
     <ToggleGroupPrimitive.Item
@@ -75,10 +89,22 @@ function ToggleGroupItem({
           variant: context.variant || variant,
           size: context.size || size,
         }),
+        context.indicator &&
+          // No z-index on focus: it would lift the background over the
+          // other labels while it slides.
+          "relative focus:z-auto focus-visible:z-auto aria-pressed:bg-transparent data-[state=on]:bg-transparent",
         className
       )}
       {...props}
     >
+      {on && (
+        <motion.span
+          aria-hidden
+          layoutId={context.indicator?.id}
+          transition={{ duration: t.base, ease: t.easeOut }}
+          className="absolute inset-0 -z-10 rounded-[inherit] bg-muted"
+        />
+      )}
       {children}
     </ToggleGroupPrimitive.Item>
   )

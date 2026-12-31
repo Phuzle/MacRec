@@ -1,6 +1,8 @@
 import * as React from "react"
+import { AnimatePresence, motion } from "motion/react"
 import {
   BookOpenIcon,
+  CheckIcon,
   CheckCircle2Icon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -68,7 +70,7 @@ import {
 } from "@/lib/router"
 import { optionalSteps, stepDone, stepHref, stepTitle } from "@/lib/setup-steps"
 import { useFetch } from "@/lib/use-fetch"
-import { useReveal } from "@/lib/motion"
+import { scrollBehavior, tokens, useReveal } from "@/lib/motion"
 import { useLive, useMicPreview } from "@/lib/use-live"
 import { useSettings } from "@/lib/use-settings"
 import { cn } from "@/lib/utils"
@@ -100,18 +102,31 @@ const sectionSummary: Record<SettingsSection, string> = {
 export function SettingsPage({ section }: { section: SettingsSection }) {
   const { settings, patch } = useSettings()
   const reveal = useReveal(!!settings)
+  const t = tokens()
   const nav = React.useRef<HTMLElement>(null)
   React.useEffect(() => {
-    nav.current
-      ?.querySelector('[aria-current="page"]')
-      ?.scrollIntoView({ block: "nearest", inline: "center" })
+    nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({
+      block: "nearest",
+      inline: "center",
+      behavior: scrollBehavior(),
+    })
   }, [section])
+  // Every change that saves counts, for the tick by the title.
+  const [saves, setSaves] = React.useState(0)
+  const save = React.useCallback(
+    async (...args: Parameters<typeof patch>) => {
+      const ok = await patch(...args)
+      if (ok) setSaves((n) => n + 1)
+      return ok
+    },
+    [patch]
+  )
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
       <nav
         ref={nav}
         aria-label="Settings sections"
-        className="flex max-w-full gap-0.5 self-center overflow-x-auto rounded-full p-0.5 well"
+        className="isolate flex max-w-full gap-0.5 self-center overflow-x-auto rounded-full p-0.5 well"
       >
         {settingsSections.map((s) => (
           <Link
@@ -119,53 +134,126 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
             href={`/settings/${s}`}
             aria-current={s === section ? "page" : undefined}
             className={cn(
-              "shrink-0 rounded-full px-3 py-1 text-sm whitespace-nowrap",
+              "relative shrink-0 rounded-full px-3 py-1 text-sm whitespace-nowrap transition-colors duration-(--motion-fast)",
               s === section
-                ? "bg-card font-medium shadow-sm dark:bg-white/10 dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.1),0_1px_3px_rgb(0_0_0/0.6)]"
+                ? "font-medium"
                 : "text-muted-foreground hover:text-foreground"
             )}
           >
+            {/* The pill under the open section slides to the next one. */}
+            {s === section && (
+              <motion.span
+                aria-hidden
+                layoutId="settings-section"
+                transition={{ duration: t.base, ease: t.easeOut }}
+                className="absolute inset-0 -z-10 rounded-full bg-card shadow-sm dark:bg-white/10 dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.1),0_1px_3px_rgb(0_0_0/0.6)]"
+              />
+            )}
             {sectionTitle[s]}
           </Link>
         ))}
       </nav>
-      <PageHeader
-        title={sectionTitle[section]}
-        summary={sectionSummary[section]}
-      />
-      {section === "about" ? (
-        <AboutSection />
-      ) : !settings ? (
-        <div className="flex flex-col gap-3">
-          {Array.from({ length: 5 }, (_, i) => (
-            <Skeleton key={i} className="h-12" />
-          ))}
-        </div>
-      ) : (
-        <div className={cn("flex flex-col gap-8", reveal)}>
-          {section === "recording" && (
-            <RecordingSection s={settings} patch={patch} />
+      {/* One section gives way to the next like a page does. */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={section}
+          className="flex flex-col gap-6"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{
+            opacity: 1,
+            y: 0,
+            transition: { duration: t.base, ease: t.easeOut },
+          }}
+          exit={{
+            opacity: 0,
+            transition: { duration: t.exit, ease: t.easeIn },
+          }}
+        >
+          <PageHeader
+            title={sectionTitle[section]}
+            summary={sectionSummary[section]}
+            actions={<SavedTick count={saves} />}
+          />
+          {section === "about" ? (
+            <AboutSection />
+          ) : !settings ? (
+            <div className="flex flex-col gap-3">
+              {Array.from({ length: 5 }, (_, i) => (
+                <Skeleton key={i} className="h-12" />
+              ))}
+            </div>
+          ) : (
+            <div className={cn("flex flex-col gap-8", reveal)}>
+              {section === "recording" && (
+                <RecordingSection s={settings} patch={save} />
+              )}
+              {section === "audio" && (
+                <AudioSection s={settings} patch={save} />
+              )}
+              {section === "auto-zoom" && (
+                <ZoomSection s={settings} patch={save} />
+              )}
+              {section === "export" && (
+                <ExportSection s={settings} patch={save} />
+              )}
+              {section === "transcripts" && (
+                <TranscriptsSection s={settings} patch={save} />
+              )}
+              {section === "uploads" && (
+                <UploadsSection s={settings} patch={save} />
+              )}
+              {section === "shortcuts" && (
+                <ShortcutsSection s={settings} patch={save} />
+              )}
+              {section === "storage" && (
+                <StorageSection s={settings} patch={save} />
+              )}
+            </div>
           )}
-          {section === "audio" && <AudioSection s={settings} patch={patch} />}
-          {section === "auto-zoom" && (
-            <ZoomSection s={settings} patch={patch} />
-          )}
-          {section === "export" && <ExportSection s={settings} patch={patch} />}
-          {section === "transcripts" && (
-            <TranscriptsSection s={settings} patch={patch} />
-          )}
-          {section === "uploads" && (
-            <UploadsSection s={settings} patch={patch} />
-          )}
-          {section === "shortcuts" && (
-            <ShortcutsSection s={settings} patch={patch} />
-          )}
-          {section === "storage" && (
-            <StorageSection s={settings} patch={patch} />
-          )}
-        </div>
-      )}
+        </motion.div>
+      </AnimatePresence>
     </div>
+  )
+}
+
+// SavedTick: "Saved" with a check, for a moment after a change is saved.
+function SavedTick({ count }: { count: number }) {
+  const t = tokens()
+  const [seen, setSeen] = React.useState(count)
+  const [shown, setShown] = React.useState(false)
+  if (count !== seen) {
+    setSeen(count)
+    setShown(true)
+  }
+  React.useEffect(() => {
+    if (!shown) return
+    const id = setTimeout(() => setShown(false), 1600)
+    return () => clearTimeout(id)
+  }, [shown, seen])
+  return (
+    <span role="status" className="inline-flex h-8 items-center">
+      <AnimatePresence>
+        {shown && (
+          <motion.span
+            key="saved"
+            className="inline-flex items-center gap-1 text-sm text-ok-text"
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{
+              opacity: 1,
+              scale: 1,
+              transition: { duration: t.fast, ease: t.easeOut },
+            }}
+            exit={{
+              opacity: 0,
+              transition: { duration: t.base, ease: t.easeIn },
+            }}
+          >
+            <CheckIcon aria-hidden className="size-4" />
+            Saved
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </span>
   )
 }
 

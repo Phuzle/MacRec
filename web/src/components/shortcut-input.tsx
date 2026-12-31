@@ -31,7 +31,7 @@ export function ShortcutInput({
         variant="outline"
         aria-label={`${label}: ${listening ? "press the new keys" : shortcutKeys(value).join(" ")}`}
         className={cn(
-          "min-w-40 justify-center",
+          "relative min-w-40 justify-center",
           listening && "border-primary ring-3 ring-ring/30"
         )}
         onClick={() => {
@@ -57,6 +57,13 @@ export function ShortcutInput({
           onChange(s)
         }}
       >
+        {listening && (
+          <span
+            aria-hidden
+            data-testid="listening"
+            className="motion-listen pointer-events-none absolute rounded-[inherit]"
+          />
+        )}
         {listening ? (
           <span className="text-muted-foreground">Press the keys…</span>
         ) : (

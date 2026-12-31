@@ -1,5 +1,9 @@
 import * as React from "react"
+import { LoaderCircleIcon, XIcon } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
+
+import { Button } from "@/components/ui/button"
+import { Progress } from "@/components/ui/progress"
 
 import { isBusy, type Recording } from "@/lib/api"
 import { tokens } from "@/lib/motion"
@@ -120,6 +124,92 @@ export function DoneCheck({
           </svg>
           <span className="sr-only">Done</span>
         </motion.span>
+      )}
+    </AnimatePresence>
+  )
+}
+
+// JobPanel is the progress panel above a recording's player. While the job
+// runs, a spinner turns beside the bar; when it ends well the spinner gives
+// way to a check, the bar fills, and the panel goes a moment later.
+export function JobPanel({
+  recording: r,
+  label,
+  progress,
+  onCancel,
+}: {
+  recording: Recording
+  label: string
+  progress: number
+  onCancel: () => void
+}) {
+  const t = tokens()
+  const busy = isBusy(r)
+  const done = useJustDone(r)
+  // The last job's name, kept for the moment after it ends.
+  const [last, setLast] = React.useState(label)
+  if (busy && label !== last) setLast(label)
+  const pct = done ? 100 : Math.round(progress * 100)
+  return (
+    <AnimatePresence initial={false}>
+      {(busy || done) && (
+        <motion.div
+          key="job"
+          className="flex items-center gap-3 rounded-xl border p-3"
+          aria-live="polite"
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{
+            opacity: 0,
+            y: -4,
+            transition: { duration: t.exit, ease: t.easeIn },
+          }}
+          transition={{ duration: t.base, ease: t.easeOut }}
+        >
+          <span className="relative grid size-5 shrink-0 place-items-center">
+            <AnimatePresence initial={false}>
+              {busy && (
+                <motion.span
+                  key="spin"
+                  className="absolute inset-0 grid place-items-center text-muted-foreground"
+                  exit={{
+                    opacity: 0,
+                    scale: 0.5,
+                    transition: { duration: t.exit, ease: t.easeIn },
+                  }}
+                >
+                  <LoaderCircleIcon
+                    aria-hidden
+                    className="size-4 animate-spin"
+                  />
+                </motion.span>
+              )}
+            </AnimatePresence>
+            <DoneCheck show={done} className="inset-0 m-0 size-5 shadow-none" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="mb-1.5 flex justify-between text-sm">
+              <span className="font-medium">
+                {done ? `${last}: done` : label}
+              </span>
+              <span className="text-muted-foreground tabular-nums">{pct}%</span>
+            </div>
+            <Progress value={pct} aria-label="Progress" />
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onCancel}
+            disabled={!busy}
+            className={cn(
+              "transition-[opacity,scale]",
+              !busy && "pointer-events-none disabled:opacity-0"
+            )}
+          >
+            <XIcon />
+            Cancel
+          </Button>
+        </motion.div>
       )}
     </AnimatePresence>
   )

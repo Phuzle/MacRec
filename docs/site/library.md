@@ -85,13 +85,13 @@ Click a card to open its page: its picture grows into the player. **← Library*
   | **M** | Mute |
   | **C** | Captions on or off |
   | **F** | Full screen |
-- **Trim**: drag the two handles to cut the start and the end. **Play selection** plays what is left. Then click **Save trim**, or **Save and export again**. The next export applies the trim. The raw recording is not changed, so you can trim again later, or click **Keep all**.
+- **Trim**: drag the two handles to cut the start and the end. While you drag, the handle's time shows above it. **Play selection** plays what is left. Then click **Save trim**, or **Save and export again**. The next export applies the trim. The raw recording is not changed, so you can trim again later, or click **Keep all**.
 - **Export**: choose a profile, Share, Web or Archive, and click **Export** or **Export again**. See [Export profiles](processing.md#export-profiles).
 - **Uploads**: each destination, with its link, a button to copy it and one to open it. **Upload** sends it to every destination; a destination without a link has its own upload button.
 - **Notes**: what the export did, such as "Echo reduced (speaker→mic delay 42 ms)".
 - **Details**: when it was recorded, its length, the trim, its audio tracks and which files are on this Mac.
 
-While a recording is exporting, uploading or downloading, the page shows the progress and a **Cancel** button.
+While a recording is exporting, uploading or downloading, the page shows the progress and a **Cancel** button. When the job ends well, a check takes the place of the spinner for a moment, then the progress goes.
 
 When the export failed, the page says "The export failed", what went wrong, and offers:
 

@@ -491,7 +491,7 @@ describe("WelcomePage test recording", () => {
     render(
       <TooltipProvider>
         <LiveProvider factory={factory}>
-          <WelcomePage />
+          <WelcomePage step="test" />
         </LiveProvider>
       </TooltipProvider>
     )

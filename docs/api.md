@@ -10,7 +10,7 @@ as the code that needs the change. `GET /api/about` returns `apiVersion: 1`.
   free one up to `7360`. The port in use is in `GET /api/about` and in the app's menu.
 - Web assets: `MacRec.app/Contents/Resources/web` (the built `web/dist`). `MACREC_WEB_DIR=<path>`
   overrides it (for development). The UI routes in the browser (`/`, `/recordings/:id`,
-  `/settings`, `/settings/:section`, `/welcome`): any `GET` outside `/api`, `/media` and `/auth`
+  `/settings`, `/settings/:section`, `/welcome`, `/welcome/:step`): any `GET` outside `/api`, `/media` and `/auth`
   that is not a file in the web folder answers `index.html` (after the session check), so links
   and reloads work. A missing file under `/assets/` is still `404`.
 - JSON everywhere, `camelCase` keys, dates as ISO 8601 strings in UTC, durations in seconds

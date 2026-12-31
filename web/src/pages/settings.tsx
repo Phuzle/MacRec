@@ -2,6 +2,8 @@ import * as React from "react"
 import {
   BookOpenIcon,
   CheckCircle2Icon,
+  CircleCheckIcon,
+  CircleDashedIcon,
   ExternalLinkIcon,
   FolderOpenIcon,
   LoaderCircleIcon,
@@ -45,6 +47,7 @@ import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   api,
+  type About,
   type Destination,
   type PermissionKind,
   type Settings,
@@ -57,7 +60,13 @@ import {
   outputScales,
   profiles,
 } from "@/lib/options"
-import { Link, settingsSections, type SettingsSection } from "@/lib/router"
+import {
+  Link,
+  settingsSections,
+  welcomeSteps,
+  type SettingsSection,
+} from "@/lib/router"
+import { optionalSteps, stepDone, stepHref, stepTitle } from "@/lib/setup-steps"
 import { useFetch } from "@/lib/use-fetch"
 import { useReveal } from "@/lib/motion"
 import { useLive, useMicPreview } from "@/lib/use-live"
@@ -1529,15 +1538,68 @@ function AboutSection() {
             </a>
           </Button>
         </Row>
-        <Row
-          label="First-run setup"
-          description="Permissions, ffmpeg, the shortcut and a test recording."
-        >
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/welcome">Open</Link>
-          </Button>
-        </Row>
       </Section>
+      <SetupChecklist about={a} />
     </div>
+  )
+}
+
+// SetupChecklist: the first-run steps, each with its state and a link back
+// into the step (/welcome/<step>).
+function SetupChecklist({ about }: { about: About | undefined }) {
+  const { permissions, settings, items } = useLive()
+  const facts = { permissions, about, settings, items }
+  return (
+    <Section
+      title="Setup"
+      description="The first-run steps. Open one to do it again."
+      actions={
+        <Button variant="outline" size="sm" asChild>
+          <Link href="/welcome">Open the steps</Link>
+        </Button>
+      }
+    >
+      <ul aria-label="Setup steps">
+        {welcomeSteps.map((step) => {
+          const done = stepDone(step, facts)
+          return (
+            <li key={step}>
+              <Row
+                label={
+                  <span className="flex items-center gap-2">
+                    {done ? (
+                      <CircleCheckIcon
+                        className="size-4 text-ok-text"
+                        aria-label="Done"
+                      />
+                    ) : (
+                      <CircleDashedIcon
+                        className="size-4 text-muted-foreground"
+                        aria-label={done === false ? "To do" : "Checking"}
+                      />
+                    )}
+                    {stepTitle[step]}
+                    {optionalSteps.has(step) && (
+                      <span className="text-xs font-normal text-muted-foreground">
+                        optional
+                      </span>
+                    )}
+                  </span>
+                }
+              >
+                <Button variant="ghost" size="sm" asChild>
+                  <Link
+                    href={stepHref(step)}
+                    aria-label={`Open ${stepTitle[step]}`}
+                  >
+                    {done ? "Open" : "Do it"}
+                  </Link>
+                </Button>
+              </Row>
+            </li>
+          )
+        })}
+      </ul>
+    </Section>
   )
 }

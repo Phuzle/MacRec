@@ -161,6 +161,7 @@ export const tokens = (() => {
     fast: number
     base: number
     slow: number
+    finish: number
     easeOut: [number, number, number, number]
     easeIn: [number, number, number, number]
     easeSpring: [number, number, number, number]
@@ -192,6 +193,7 @@ export const tokens = (() => {
       fast: ms("--motion-fast", 150),
       base: ms("--motion-base", 250),
       slow: ms("--motion-slow", 300),
+      finish: ms("--motion-finish", 900),
       easeOut: bezier("--ease-out", [0.22, 1, 0.36, 1]),
       easeIn: bezier("--ease-in", [0.55, 0, 1, 0.45]),
       easeSpring: bezier("--ease-spring", [0.34, 1.56, 0.64, 1]),

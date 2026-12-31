@@ -6,7 +6,7 @@ struct MacRecApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     /// Command-line dev tools run headless and exit; no menu bar item or windows for them.
-    static let isToolRun = CommandLine.arguments.contains { ["--render-zoom", "--process-test", "--upload-test", "--aec-selftest", "--caption-bench"].contains($0) }
+    static let isToolRun = CommandLine.arguments.contains { ["--render-zoom", "--process-test", "--upload-test", "--aec-selftest", "--caption-bench", "--speaker-bench", "--lang-bench", "--translate-bench"].contains($0) }
 
     init() {
         // Dev tool: MacRec --render-zoom <raw.mov> <cursor.json> <out.mov> [level]
@@ -30,6 +30,10 @@ struct MacRecApp: App {
         if let i = a.firstIndex(of: "--caption-bench"), a.count > i + 1 {
             Task { await CaptionBench.run(file: URL(fileURLWithPath: a[i+1]), tracks: a.count > i + 2 ? Int(a[i+2]) ?? 1 : 1); exit(0) }
         }
+        // Spike benches (measure only): speakers, languages, live translation. See Sources/MacRec/Spike.
+        if a.contains("--speaker-bench") { Task { await SpeakerBench.run(a); exit(0) } }
+        if a.contains("--lang-bench") { Task { await LangBench.run(a); exit(0) } }
+        if a.contains("--translate-bench") { Task { await TranslateBench.run(a); exit(0) } }
     }
 
     var body: some Scene {

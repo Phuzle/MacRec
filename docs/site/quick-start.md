@@ -16,7 +16,7 @@ The first time MacRec opens, it shows the Welcome page in your browser, already 
 1. Allow **Screen Recording** and **Microphone**. Each step gets a tick as soon as macOS allows it. If Screen Recording is already on in System Settings but the step has no tick, quit MacRec and open it again.
 2. **Camera** is optional. Allow it only if you want the camera bubble.
 3. Check that ffmpeg was found. If not, run `brew install ffmpeg` and click **Check again**.
-4. Note your shortcut: **⌘⇧R** starts and stops a recording. Click it to choose other keys.
+4. Note your shortcut: **⌥⇧⌘R** starts and stops a recording. Click it to choose other keys.
 5. Click **Record a test**, if you like. It records 5 seconds of your screen, stops by itself and exports it. **Watch it** opens the result.
 
 Click **Done**. MacRec keeps running in the menu bar. You can open this page again from Settings › About › First-run setup.
@@ -27,10 +27,10 @@ Click **Done**. MacRec keeps running in the menu bar. You can open this page aga
 
    ![The MacRec menu](images/menu.png)
 
-2. Click **Record display**, or press **⌘⇧R**. The panel closes and a 3-second countdown starts. Press **⌘⇧R** again during the countdown to cancel.
+2. Click **Record display**, or press **⌥⇧⌘R**. The panel closes and a 3-second countdown starts. Press **⌥⇧⌘R** again during the countdown to cancel.
 3. Do what you want to show. A small bar, the HUD, shows the time and your mic level. It is not in the recording.
 
-4. Press **⌘⇧R** again, click stop in the HUD, or click **Stop** in the panel.
+4. Press **⌥⇧⌘R** again, click stop in the HUD, or click **Stop** in the panel.
 
 You can also start a recording with **New recording** in the library.
 

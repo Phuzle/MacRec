@@ -11,7 +11,7 @@ Open Settings from the menu with **Settings…** (**⌘,**). It opens in a new t
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Record | Whole display | What **New recording** and **⌘⇧R** record: Whole display, One window or A region. The menu can pick each time. |
+| Record | Whole display | What **New recording** and **⌥⇧⌘R** record: Whole display, One window or A region. The menu can pick each time. |
 | Frame rate | 60 fps | 30 or 60 frames a second |
 | Codec | HEVC (smaller) | HEVC files are about half the size; H.264 plays on older devices. Both use the Mac's hardware encoder. |
 | Resolution | Native (full pixels) | Record at full Retina pixels, or at most 4K, 1440p or 1080p |
@@ -128,10 +128,12 @@ Secrets, such as the S3 secret key and the Google Drive client secret, are kept 
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Start or stop recording | **⌘⇧R** | Start, stop, or cancel the countdown |
-| Pause or resume | **⌘⇧P** | Pause or resume |
+| Start or stop recording | **⌥⇧⌘R** | Start, stop, or cancel the countdown |
+| Pause or resume | **⌥⇧⌘P** | Pause or resume |
 
 Click a shortcut, then press the new keys. **Esc** keeps the old one. A shortcut needs at least one of ⌘, ⌥ or ⌃, and can add ⇧. These shortcuts work in every app, so pick keys that other apps don't use.
+
+Up to 0.4, the defaults were **⇧⌘R** and **⇧⌘P**. While MacRec ran, they took those keys from every app: browsers use **⇧⌘R** to reload a page, and **⇧⌘P** opens VS Code's command palette and Firefox's private window. If you never changed them, MacRec now uses the new defaults; shortcuts you chose yourself stay as they are.
 
 ## Storage
 

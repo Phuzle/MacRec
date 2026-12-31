@@ -159,8 +159,8 @@ extension AppSettings {
 }
 
 extension AppSettings {
-    static let defaultRecordShortcut = "cmd+shift+r"
-    static let defaultPauseShortcut = "cmd+shift+p"
+    static let defaultRecordShortcut = "cmd+shift+opt+r"   // not ⇧⌘R: browsers use it to reload, and a global shortcut takes it from every app
+    static let defaultPauseShortcut = "cmd+shift+opt+p"    // not ⇧⌘P: the command palette in VS Code, a private window in Firefox
     var recordShortcut: Shortcut { shortcutRecord.flatMap(Shortcut.init) ?? Shortcut(Self.defaultRecordShortcut)! }
     var pauseShortcut: Shortcut { shortcutPause.flatMap(Shortcut.init) ?? Shortcut(Self.defaultPauseShortcut)! }
 }

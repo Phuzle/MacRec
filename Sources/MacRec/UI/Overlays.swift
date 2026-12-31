@@ -585,9 +585,9 @@ struct HUDView: View {
             // Paused is a state of its own: the light greys, the time and the waveform dim, the button turns to play.
             RecordLight(paused: paused)
                 .animation(Motion.change(), value: paused)
+            // The time changes without a roll: a numericText transition every second redraws the glass behind it
+            // and cost several percent of CPU for the whole recording.
             Text(ctl.elapsedText).font(Font(Self.timerFont)).foregroundStyle(.white.opacity(paused ? 0.55 : 1))
-                .contentTransition(.numericText())
-                .animation(Motion.change(), value: ctl.elapsedText)
                 .animation(Motion.change(), value: paused)
                 .frame(width: Self.timerWidth, alignment: .leading)
                 .padding(.leading, 4)

@@ -514,9 +514,7 @@ struct MenuPanelView: View {
             RecordLight(paused: paused, size: 11)
             Text(ctl.elapsedText).font(.system(size: 24, weight: .medium, design: .monospaced).monospacedDigit())
                 .foregroundStyle(.white.opacity(paused ? 0.55 : 1))
-                .contentTransition(.numericText())
-                .animation(Motion.change(), value: ctl.elapsedText)
-                .animation(Motion.change(), value: paused)
+                .animation(Motion.change(), value: paused)   // no roll each second: it costs CPU for the whole recording
             Spacer(minLength: 0)
             Button { ctl.togglePause() } label: {
                 Image(systemName: paused ? "play.fill" : "pause.fill").font(.system(size: 12, weight: .bold)).frame(width: 36, height: 34)

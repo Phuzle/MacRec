@@ -113,6 +113,8 @@ While you record, a small bar floats on the screen with:
 
 The HUD is never in the recording, and neither are its captions. It starts at the top of the screen, just below the menu bar. Drag it where you want it, and MacRec remembers the place. It stays clear of the menu bar and the Dock, also when the caption strip opens: it grows downwards, or moves up when there's no room.
 
+The HUD grows in as a recording starts and shrinks away when it ends. Its time rolls from one second to the next. While paused, the record light greys and the time and waveform dim. New caption lines rise in under the last. With **Reduce motion** on (System Settings › Accessibility › Display), the HUD, the menu bar panel and the region picker don't animate.
+
 While you record, the web UI also shows a bar at the top of every page, with the time and pause, resume and stop.
 
 ## When the disk fills up

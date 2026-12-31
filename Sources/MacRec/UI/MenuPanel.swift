@@ -152,23 +152,44 @@ struct MenuPanelView: View {
     @ObservedObject private var catalog = RecorderController.shared.catalog
     @ObservedObject private var disk = DiskWatch.shared
     @ObservedObject private var captions = LiveCaptions.shared
+    /// Record, Cancel and Stop are one button moving between the panel's states.
+    @Namespace private var morph
+
+    /// A part of the panel that comes and goes: in from just above, out in place.
+    private static let section = AnyTransition.asymmetric(insertion: .opacity.combined(with: .offset(y: -6)), removal: .opacity)
+
+    /// What the panel shows, coarsely: a change of it animates the sections in and out.
+    private var phase: Int {
+        switch ctl.state {
+        case .idle: 0
+        case .countdown: 1
+        case .recording, .paused: 2
+        case .finishing: 3
+        }
+    }
 
     var body: some View {
+        let problems = MenuProblems.current(ctl, store.s)
         VStack(alignment: .leading, spacing: 12) {
             header
-            ForEach(MenuProblems.current(ctl, store.s), id: \.self) { problemRow($0) }
-            switch ctl.state {
-            case .idle: idle
-            case .countdown(let n): countdown(n)
-            case .recording, .paused: recording
-            case .finishing:
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text("Saving the recording…").foregroundStyle(.white.opacity(0.8))
+            ForEach(problems, id: \.self) { problemRow($0).transition(Self.section) }
+            Group {
+                switch ctl.state {
+                case .idle: VStack(alignment: .leading, spacing: 12) { idle }
+                case .countdown(let n): countdown(n)
+                case .recording, .paused: VStack(alignment: .leading, spacing: 12) { recording }
+                case .finishing:
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Saving the recording…").foregroundStyle(.white.opacity(0.8))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 46).well(radius: 12)
                 }
-                .frame(maxWidth: .infinity, minHeight: 46).well(radius: 12)
             }
+            .transition(Self.section)
         }
+        .animation(Motion.change(), value: phase)
+        .animation(Motion.change(), value: problems)
         .padding(14)
         .frame(width: MenuPanel.width)
         .background(GeometryReader { g in Color.clear.preference(key: HeightKey.self, value: g.size.height) })
@@ -255,7 +276,7 @@ struct MenuPanelView: View {
         inputs
         Button(action: record) {
             HStack(spacing: 9) {
-                Circle().frame(width: 9, height: 9)
+                Circle().frame(width: 9, height: 9).matchedGeometryEffect(id: "glyph", in: morph)
                 Text(recordLabel).font(.system(size: 14, weight: .semibold))
                 if canRecord {
                     Text(store.s.recordShortcut.display).font(.system(size: 11, design: .monospaced)).opacity(0.65)
@@ -266,9 +287,10 @@ struct MenuPanelView: View {
             .frame(maxWidth: .infinity).frame(height: 40)
         }
         .buttonStyle(RaisedButtonStyle(prominent: true, radius: 12))
+        .matchedGeometryEffect(id: "record", in: morph)
         .disabled(!canRecord).opacity(canRecord ? 1 : 0.5)
         .keyboardShortcut(.defaultAction)
-        diskNote
+        diskNote.transition(Self.section)
     }
 
     /// Under Record: how long the space lasts at this display's rate, when that's under 15 minutes.
@@ -303,12 +325,20 @@ struct MenuPanelView: View {
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
+        .animation(Motion.change(Motion.fast), value: on)
         .keyboardShortcut(KeyEquivalent(key), modifiers: .command)
         .accessibilityLabel("Record \(title.lowercased())")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    @ViewBuilder private var sourceDetail: some View {
+    private var sourceDetail: some View {
+        sourceDetailRow
+            .id(store.s.captureMode)
+            .transition(.opacity)
+            .animation(Motion.change(Motion.fast), value: store.s.captureMode)
+    }
+
+    @ViewBuilder private var sourceDetailRow: some View {
         switch store.s.captureMode {
         case .display:
             pickerRow(displayName, enabled: catalog.displays.count > 1) {
@@ -466,10 +496,13 @@ struct MenuPanelView: View {
     private func countdown(_ n: Int) -> some View {
         HStack(spacing: 12) {
             Text("\(n)").font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit()).frame(width: 36)
+                .contentTransition(.numericText(countsDown: true))
+                .animation(Motion.change(), value: n)
             Text("Starting…").foregroundStyle(.white.opacity(0.75))
             Spacer(minLength: 0)
             Button("Cancel") { ctl.cancelCountdown() }
                 .buttonStyle(RaisedButtonStyle()).frame(height: 32).font(.system(size: 13, weight: .medium))
+                .matchedGeometryEffect(id: "record", in: morph)
                 .keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, 14).frame(height: 56).well(radius: 12)
@@ -481,19 +514,24 @@ struct MenuPanelView: View {
             RecordLight(paused: paused, size: 11)
             Text(ctl.elapsedText).font(.system(size: 24, weight: .medium, design: .monospaced).monospacedDigit())
                 .foregroundStyle(.white.opacity(paused ? 0.55 : 1))
+                .animation(Motion.change(), value: paused)   // no roll each second: it costs CPU for the whole recording
             Spacer(minLength: 0)
             Button { ctl.togglePause() } label: {
                 Image(systemName: paused ? "play.fill" : "pause.fill").font(.system(size: 12, weight: .bold)).frame(width: 36, height: 34)
+                    .contentTransition(Motion.reduced ? .identity : .symbolEffect(.replace))
+                    .animation(Motion.change(Motion.fast), value: paused)
             }
             .buttonStyle(RaisedButtonStyle()).help(paused ? "Resume" : "Pause").accessibilityLabel(paused ? "Resume" : "Pause")
             Button { close(); Task { await ctl.stop() } } label: {
                 HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 2).frame(width: 9, height: 9)
+                    RoundedRectangle(cornerRadius: 2).frame(width: 9, height: 9).matchedGeometryEffect(id: "glyph", in: morph)
                     Text("Stop").font(.system(size: 13, weight: .semibold))
                 }
                 .padding(.horizontal, 12).frame(height: 34)
             }
-            .buttonStyle(RaisedButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
+            .buttonStyle(RaisedButtonStyle(prominent: true))
+            .matchedGeometryEffect(id: "record", in: morph)
+            .keyboardShortcut(.defaultAction)
         }
         .padding(.leading, 14).padding(.trailing, 8).frame(height: 54).well(radius: 12)
         inputs
@@ -527,6 +565,8 @@ struct LevelBars: View {
                     .frame(width: 3, height: 4 + CGFloat(i))
             }
         }
+        // Bars light and dim smoothly instead of blinking.
+        .animation(Motion.reduced ? nil : .linear(duration: 0.1), value: level)
         .accessibilityHidden(true)
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import AVFoundation
 import SwiftUI
 
@@ -11,6 +12,56 @@ enum Theme {
     static let secondaryText = Color.white.opacity(0.62)
     static let edge = Color.white.opacity(0.10)
     static let shine = Color.white.opacity(0.12)
+}
+
+/// Motion outside the browser: the same durations and curves as the web UI's (`web/src/index.css`). Things that
+/// come in ease out, things that go ease in, a change of state eases both ways. With Reduce motion on (System
+/// Settings › Accessibility › Display), nothing moves: the animations are nil and changes happen at once.
+enum Motion {
+    static let exit = 0.12, fast = 0.15, base = 0.25, slow = 0.30
+
+    /// Reduce motion, as the system has it now.
+    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// Coming in: fast at first, settling (the web's `--ease-out`).
+    static func enter(_ d: Double = base, reduced: Bool = reduced) -> Animation? {
+        reduced ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: d)
+    }
+    /// Going: slow at first, then away (`--ease-in`).
+    static func leave(_ d: Double = exit, reduced: Bool = reduced) -> Animation? {
+        reduced ? nil : .timingCurve(0.55, 0, 1, 0.45, duration: d)
+    }
+    /// One state to another, in place (`--ease-in-out`).
+    static func change(_ d: Double = base, reduced: Bool = reduced) -> Animation? {
+        reduced ? nil : .timingCurve(0.65, 0, 0.35, 1, duration: d)
+    }
+    /// A small spring, for something that lands.
+    static func snap(reduced: Bool = reduced) -> Animation? {
+        reduced ? nil : .spring(duration: slow, bounce: 0.3)
+    }
+
+    /// The same curves for AppKit (windows, layers).
+    static let enterCurve = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+    static let leaveCurve = CAMediaTimingFunction(controlPoints: 0.55, 0, 1, 0.45)
+
+    /// Fades a window in (alpha 0 → 1) as it comes to the front; at once with Reduce motion.
+    @MainActor static func fadeIn(_ w: NSWindow, _ d: Double = base) {
+        guard !reduced else { w.alphaValue = 1; return }
+        w.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { c in
+            c.duration = d; c.timingFunction = enterCurve
+            w.animator().alphaValue = 1
+        }
+    }
+
+    /// Fades a window out, then orders it out.
+    @MainActor static func fadeOut(_ w: NSWindow, _ d: Double = exit) {
+        guard !reduced else { w.orderOut(nil); return }
+        NSAnimationContext.runAnimationGroup({ c in
+            c.duration = d; c.timingFunction = leaveCurve
+            w.animator().alphaValue = 0
+        }, completionHandler: { w.orderOut(nil); w.alphaValue = 1 })
+    }
 }
 
 /// Frosted glass behind SwiftUI content (an NSVisualEffectView: it blurs what's behind the window).

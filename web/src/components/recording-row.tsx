@@ -20,18 +20,20 @@ import { cn } from "@/lib/utils"
 // RecordingList is the library as rows: picture, title, date, length, size,
 // state and the actions as icons.
 export function RecordingList({
+  className,
   items,
   actions,
   canUpload,
   said,
 }: {
+  className?: string
   items: Recording[]
   actions: CardActions
   canUpload: boolean
   said?: ReadonlyMap<string, { snippet: string }>
 }) {
   return (
-    <div className="overflow-x-auto rounded-2xl glass">
+    <div className={cn("overflow-x-auto rounded-2xl glass", className)}>
       <table className="w-full min-w-[46rem] border-collapse text-sm">
         <thead>
           <tr className="text-left text-xs text-muted-foreground">
@@ -84,6 +86,7 @@ function Row({
           href={href}
           tabIndex={-1}
           aria-hidden
+          data-shared-media={r.id}
           className="media-ground relative block aspect-video w-24 overflow-hidden rounded-lg ring-1 ring-white/10"
         >
           <Thumb recording={r} />

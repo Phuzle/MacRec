@@ -42,15 +42,21 @@ export function StatusChip({
     <span
       data-tone={s.tone}
       className={cn(
-        "inline-flex h-5 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap tabular-nums",
+        "inline-flex h-5 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap tabular-nums transition-[background-color,color] duration-(--motion-base) ease-out",
         toneClass[s.tone],
         className
       )}
     >
-      <Icon
-        aria-hidden
-        className={cn("size-3", s.tone === "busy" && "animate-spin")}
-      />
+      {/* A new state's icon pops in; the colours ease across. */}
+      <span
+        key={`${s.tone}-${!!recording.cloudOnly}`}
+        className="inline-flex animate-in duration-(--motion-fast) fade-in-0 zoom-in-50 motion-reduce:animate-none"
+      >
+        <Icon
+          aria-hidden
+          className={cn("size-3", s.tone === "busy" && "animate-spin")}
+        />
+      </span>
       {s.label}
       {pct}
     </span>

@@ -201,13 +201,32 @@ function Handle({
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       className={cn(
-        "absolute inset-y-0 z-10 flex w-4 cursor-ew-resize items-center justify-center bg-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-        which === "start" ? "-translate-x-full rounded-l-md" : "rounded-r-md",
-        active && "ring-3 ring-ring/50"
+        "group/handle absolute inset-y-0 z-10 flex w-4 cursor-ew-resize items-center justify-center bg-primary transition-[scale,box-shadow] duration-(--motion-fast) ease-out outline-none hover:scale-x-125 focus-visible:ring-3 focus-visible:ring-ring/50",
+        which === "start"
+          ? "origin-right -translate-x-full rounded-l-md"
+          : "origin-left rounded-r-md",
+        active && "scale-x-125 ring-3 ring-ring/50 hover:scale-x-125"
       )}
       style={{ left: `${pct}%` }}
     >
-      <span className="h-6 w-0.5 rounded-full bg-primary-foreground/80" />
+      <span
+        className={cn(
+          "h-6 w-0.5 rounded-full bg-primary-foreground/80 transition-[scale] duration-(--motion-fast) ease-out group-hover/handle:scale-y-125",
+          active && "scale-y-150 group-hover/handle:scale-y-150"
+        )}
+      />
+      {/* While a handle moves, its time rides above it. */}
+      {active && (
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute -top-8 animate-in rounded-md bg-foreground px-1.5 py-0.5 font-mono text-xs text-background tabular-nums shadow duration-(--motion-fast) fade-in-0 zoom-in-90 slide-in-from-bottom-1 motion-reduce:animate-none",
+            which === "start" ? "right-0" : "left-0"
+          )}
+        >
+          {clock(value)}
+        </span>
+      )}
     </div>
   )
 }

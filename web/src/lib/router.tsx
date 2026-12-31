@@ -84,9 +84,11 @@ function show(before: Place, to: string, scroll: () => void, instant = false) {
 
 // Pages that animate their own sub-pages (the first-run steps) change
 // without a page transition between them.
+// Moving between the welcome steps, or between settings sections, stays
+// on one page: the page animates its own content instead.
 function samePage(from: string, to: string) {
   const a = routeFor(from).page
-  return a === "welcome" && routeFor(to).page === a
+  return (a === "welcome" || a === "settings") && routeFor(to).page === a
 }
 
 // The recording whose picture moves: the one opened, or the one left.

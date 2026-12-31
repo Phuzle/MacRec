@@ -3,7 +3,7 @@ title: Settings
 description: Every MacRec setting, what it does and its default.
 ---
 
-Open Settings from the menu with **Settings…** (**⌘,**). It opens in a new tab of your browser, with the sections in the sidebar. In a tab that is already open, click a section in the sidebar. Changes are saved as you make them. Settings you change in the menu, such as the microphone, show here at once.
+Open Settings from the menu with **Settings…** (**⌘,**). It opens in a new tab of your browser, with the sections in a bar along the top. In a tab that is already open, click a section in that bar. Changes are saved as you make them: **Saved** shows by the section's title for a moment after each one. While a shortcut field waits for the new keys, a ring pulses around it. Settings you change in the menu, such as the microphone, show here at once.
 
 ## Recording
 

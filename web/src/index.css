@@ -610,3 +610,58 @@ tr.motion-highlight::after {
     transform: translateX(100%);
   }
 }
+
+/* A transcript line that arrives while the panel is open rises in. */
+.motion-line-in {
+  animation: motion-rise-in var(--motion-base) var(--ease-out) both;
+}
+
+/* Empty states settle in once: the picture, then the words. */
+.motion-empty > * {
+  animation: motion-rise-in var(--motion-slow) var(--ease-out) both;
+}
+.motion-empty > :nth-child(2) {
+  animation-delay: 60ms;
+}
+.motion-empty > :nth-child(n + 3) {
+  animation-delay: 120ms;
+}
+.motion-empty [data-slot="empty-icon"] {
+  animation: motion-pop var(--motion-slow) var(--ease-spring) both;
+}
+
+@keyframes motion-pop {
+  from {
+    opacity: 0;
+    scale: 0.8;
+  }
+}
+
+/* A shortcut field waiting for keys: a ring breathes out from it until a
+   key comes. */
+.motion-listen {
+  inset: -4px;
+  box-shadow: 0 0 0 2px var(--primary);
+  animation: motion-listen 1.4s var(--ease-out) infinite;
+}
+
+@keyframes motion-listen {
+  from {
+    opacity: 0.9;
+  }
+  to {
+    opacity: 0;
+    scale: 1.06 1.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-line-in,
+  .motion-empty > *,
+  .motion-empty [data-slot="empty-icon"] {
+    animation: none;
+  }
+  .motion-listen {
+    display: none;
+  }
+}

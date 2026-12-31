@@ -25,7 +25,9 @@ import { api, type Recording, type SearchHit } from "@/lib/api"
 import { plural, shortcutKeys } from "@/lib/format"
 import { asFilter, counts, filterLabel, filters, visible } from "@/lib/library"
 import { setSearchParams, useSearchParam } from "@/lib/router"
+import { useReveal } from "@/lib/motion"
 import { useLive } from "@/lib/use-live"
+import { cn } from "@/lib/utils"
 import { useRecordingActions } from "@/lib/use-recording-actions"
 
 export function LibraryPage() {
@@ -83,6 +85,7 @@ export function LibraryPage() {
   const said = useTranscriptSearch(deferred)
   const n = items ? counts(items) : undefined
   const shown = items ? visible(items, filter, deferred, said) : undefined
+  const reveal = useReveal(!!shown)
 
   return (
     <>
@@ -187,19 +190,26 @@ export function LibraryPage() {
         </div>
       ) : shown.length === 0 ? (
         <EmptyLibrary
+          className={reveal}
           filtered={items!.length > 0}
           query={deferred}
           shortcut={settings?.shortcutRecord}
         />
       ) : view === "list" ? (
         <RecordingList
+          className={reveal}
           items={shown}
           actions={cardActions}
           canUpload={canUpload}
           said={said}
         />
       ) : (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
+        <div
+          className={cn(
+            "grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4",
+            reveal
+          )}
+        >
           {shown.map((r) => (
             <RecordingCard
               key={r.id}
@@ -271,17 +281,19 @@ function useView(): [View, (v: View) => void] {
 }
 
 function EmptyLibrary({
+  className,
   filtered,
   query,
   shortcut,
 }: {
+  className?: string
   filtered: boolean
   query: string
   shortcut?: string
 }) {
   if (filtered)
     return (
-      <Empty className="rounded-2xl glass">
+      <Empty className={cn("rounded-2xl glass", className)}>
         <EmptyHeader>
           <EmptyTitle>Nothing here</EmptyTitle>
           <EmptyDescription>
@@ -293,7 +305,7 @@ function EmptyLibrary({
       </Empty>
     )
   return (
-    <Empty className="rounded-2xl glass">
+    <Empty className={cn("rounded-2xl glass", className)}>
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <CircleIcon className="fill-rec text-rec" />

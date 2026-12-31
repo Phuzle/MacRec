@@ -1,21 +1,109 @@
 import * as React from "react"
 
+import { changePage } from "@/lib/motion"
+
 // A small router on the History API, as in ferrybox: the app serves
 // index.html for every page path (docs/api.md, "Pages"), so these load
 // directly too. Filters live in the query string, so links can be shared
 // and Back works.
+//
+// A change of page runs through changePage (lib/motion.ts). While it waits
+// for the old page's picture, the address has changed but the pages still
+// read the old one ("shown"), so that nothing renders the new page early.
+// The router keeps each history entry's scroll position itself, because
+// the new page is drawn only after popstate.
+
+type Entry = { key: string; from?: string }
+
+const listeners = new Set<() => void>()
+type Place = { pathname: string; search: string }
+let shown: Place | null = null
+// The address the pages last drew: popstate comes after the change.
+let drawn: Place = { pathname: "", search: "" }
+let currentKey = ""
+const scrolls = new Map<string, number>()
+let installed = false
+
+const newKey = () => Math.random().toString(36).slice(2, 10)
+const entry = () => window.history.state as Entry | null
+
+function install() {
+  if (installed) return
+  installed = true
+  if ("scrollRestoration" in window.history)
+    window.history.scrollRestoration = "manual"
+  if (!entry()?.key)
+    window.history.replaceState({ ...entry(), key: newKey() }, "")
+  currentKey = entry()!.key
+  drawn = here()
+  window.addEventListener("popstate", (e) => {
+    scrolls.set(currentKey, window.scrollY)
+    const before = shown ?? drawn
+    currentKey = entry()?.key ?? newKey()
+    const to = window.location.pathname
+    const y = scrolls.get(currentKey) ?? 0
+    // Safari's swipe back draws its own animation: don't add a second one.
+    const own =
+      (e as PopStateEvent & { hasUAVisualTransition?: boolean })
+        .hasUAVisualTransition === true
+    show(before, to, () => window.scrollTo(0, y), own)
+  })
+}
+
+function here(): Place {
+  return { pathname: window.location.pathname, search: window.location.search }
+}
+
+function current() {
+  return shown ?? here()
+}
+
+function emit() {
+  drawn = here()
+  for (const l of listeners) l()
+}
+
+// show draws the page for the address, which already changed from before.
+function show(before: Place, to: string, scroll: () => void, instant = false) {
+  if (before.pathname === to || instant) {
+    shown = null
+    emit()
+    if (before.pathname !== to) scroll()
+    return
+  }
+  shown = before
+  changePage(
+    () => {
+      shown = null
+      emit()
+      scroll()
+    },
+    sharedRecording(before.pathname, to)
+  )
+}
+
+// The recording whose picture moves: the one opened, or the one left.
+function sharedRecording(from: string, to: string) {
+  const a = routeFor(to)
+  if (a.page === "recording") return a.id
+  const b = routeFor(from)
+  return b.page === "recording" ? b.id : undefined
+}
 
 function subscribe(cb: () => void) {
-  window.addEventListener("popstate", cb)
-  return () => window.removeEventListener("popstate", cb)
+  install()
+  listeners.add(cb)
+  return () => {
+    listeners.delete(cb)
+  }
 }
 
 export function usePath() {
-  return React.useSyncExternalStore(subscribe, () => window.location.pathname)
+  return React.useSyncExternalStore(subscribe, () => current().pathname)
 }
 
 export function useSearch() {
-  return React.useSyncExternalStore(subscribe, () => window.location.search)
+  return React.useSyncExternalStore(subscribe, () => current().search)
 }
 
 export function useSearchParam(name: string): string | undefined {
@@ -23,14 +111,31 @@ export function useSearchParam(name: string): string | undefined {
 }
 
 export function navigate(to: string, opts: { replace?: boolean } = {}) {
-  const here = window.location.pathname + window.location.search
+  install()
+  const before = current()
+  const here = before.pathname + before.search
   if (to === here) return
-  const samePage =
-    new URL(to, window.location.href).pathname === window.location.pathname
-  if (opts.replace) window.history.replaceState(null, "", to)
-  else window.history.pushState(null, "", to)
-  window.dispatchEvent(new PopStateEvent("popstate"))
-  if (!samePage) window.scrollTo(0, 0)
+  // An entry someone else replaced loses its key: give it back.
+  if (entry()?.key !== currentKey)
+    window.history.replaceState({ ...entry(), key: currentKey }, "")
+  scrolls.set(currentKey, window.scrollY)
+  if (opts.replace)
+    window.history.replaceState({ ...entry(), key: currentKey }, "", to)
+  else {
+    currentKey = newKey()
+    window.history.pushState({ key: currentKey, from: here } as Entry, "", to)
+  }
+  show(before, window.location.pathname, () => window.scrollTo(0, 0))
+}
+
+// goBack returns to href: with the browser's Back when this page was opened
+// from there (its filters and scroll position come back too), else as a
+// link.
+export function goBack(href: string) {
+  const from = entry()?.from
+  const path = (u: string) => new URL(u, window.location.href).pathname
+  if (from && path(from) === path(href)) window.history.back()
+  else navigate(href)
 }
 
 // setSearchParams changes the current page's query string; empty values go.

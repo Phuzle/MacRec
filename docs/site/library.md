@@ -58,7 +58,7 @@ Hover over a card to:
 
 ## The recording page
 
-Click a card to open its page.
+Click a card to open its page: its picture grows into the player. **← Library** goes back to where you were in the list, with the same filter and search, and the picture shrinks back into its card. With **Reduce motion** on (System Settings › Accessibility › Display), pages change without moving.
 
 | Light | Dark |
 | --- | --- |

@@ -54,7 +54,10 @@ export function RecordingCard({
       aria-label={r.title}
       className="group/card relative flex min-w-0 lift-hover flex-col gap-2.5 rounded-2xl p-1.5 pb-3 glass"
     >
-      <div className="media-ground relative aspect-video overflow-hidden rounded-xl shadow-[inset_0_-30px_40px_-20px_rgb(0_0_0/0.6)] ring-1 ring-white/10">
+      <div
+        data-shared-media={r.id}
+        className="media-ground relative aspect-video overflow-hidden rounded-xl shadow-[inset_0_-30px_40px_-20px_rgb(0_0_0/0.6)] ring-1 ring-white/10"
+      >
         <Link
           href={href}
           tabIndex={-1}
@@ -208,7 +211,7 @@ export function Thumb({ recording: r }: { recording: Recording }) {
         loading="lazy"
         decoding="async"
         onError={() => setBroken(true)}
-        className="size-full object-cover transition-transform duration-300 group-hover/card:scale-[1.02]"
+        className="size-full object-cover transition-transform duration-(--motion-base) ease-out group-hover/card:scale-[1.02]"
       />
     )
   return (

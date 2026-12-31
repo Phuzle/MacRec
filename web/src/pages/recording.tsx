@@ -65,11 +65,12 @@ import {
 import { errorText, run } from "@/lib/actions"
 import { bytes, duration as durationText, when } from "@/lib/format"
 import { profiles } from "@/lib/options"
-import { Link, navigate } from "@/lib/router"
+import { goBack, Link, navigate, plainClick } from "@/lib/router"
 import { plainError } from "@/lib/library"
 import { isWhole, toSave } from "@/lib/trim"
 import { playbackSpot, type Spot } from "@/lib/player"
 import { withParam } from "@/lib/transcript"
+import { useReveal } from "@/lib/motion"
 import { useLive } from "@/lib/use-live"
 import {
   destinationName,
@@ -89,6 +90,7 @@ export function RecordingPage({ id }: { id: string }) {
   } | null>(null)
   const [attempt, setAttempt] = React.useState(0)
   const failure = failed?.id === id ? failed : null
+  const reveal = useReveal(!!r)
 
   // A recording the list doesn't have (yet): ask for it alone.
   React.useEffect(() => {
@@ -147,16 +149,18 @@ export function RecordingPage({ id }: { id: string }) {
       </div>
     )
   return (
-    <RecordingView
-      key={r.id}
-      recording={r}
-      defaultProfile={settings?.exportProfile ?? "share"}
-      defaultLanguage={settings?.transcribeLanguage ?? null}
-      destinationsOn={{
-        s3: !!settings?.uploadS3,
-        drive: !!settings?.uploadDrive,
-      }}
-    />
+    <div className={cn("flex flex-col gap-6", reveal)}>
+      <RecordingView
+        key={r.id}
+        recording={r}
+        defaultProfile={settings?.exportProfile ?? "share"}
+        defaultLanguage={settings?.transcribeLanguage ?? null}
+        destinationsOn={{
+          s3: !!settings?.uploadS3,
+          drive: !!settings?.uploadDrive,
+        }}
+      />
+    </div>
   )
 }
 
@@ -277,6 +281,11 @@ function RecordingView({
       <div>
         <Link
           href="/"
+          onClick={(e) => {
+            if (!plainClick(e)) return
+            e.preventDefault()
+            goBack("/")
+          }}
           className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
         >
           <ArrowLeftIcon className="size-4" />
@@ -426,7 +435,10 @@ function RecordingView({
       )}
 
       <div className="flex flex-col gap-3">
-        <div className="media-ground relative mx-auto aspect-video w-full max-w-[calc(58svh*16/9)] overflow-hidden rounded-xl ring-1 ring-border">
+        <div
+          data-shared-media={r.id}
+          className="media-ground relative mx-auto aspect-video w-full max-w-[calc(58svh*16/9)] overflow-hidden rounded-xl ring-1 ring-border"
+        >
           {src ? (
             <VideoPlayer
               ref={video}

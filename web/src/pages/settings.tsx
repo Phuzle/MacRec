@@ -59,6 +59,7 @@ import {
 } from "@/lib/options"
 import { Link, settingsSections, type SettingsSection } from "@/lib/router"
 import { useFetch } from "@/lib/use-fetch"
+import { useReveal } from "@/lib/motion"
 import { useLive, useMicPreview } from "@/lib/use-live"
 import { useSettings } from "@/lib/use-settings"
 import { cn } from "@/lib/utils"
@@ -89,6 +90,7 @@ const sectionSummary: Record<SettingsSection, string> = {
 
 export function SettingsPage({ section }: { section: SettingsSection }) {
   const { settings, patch } = useSettings()
+  const reveal = useReveal(!!settings)
   const nav = React.useRef<HTMLElement>(null)
   React.useEffect(() => {
     nav.current
@@ -131,7 +133,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
           ))}
         </div>
       ) : (
-        <div className="flex flex-col gap-8">
+        <div className={cn("flex flex-col gap-8", reveal)}>
           {section === "recording" && (
             <RecordingSection s={settings} patch={patch} />
           )}
@@ -672,6 +674,7 @@ function ExportSection({ s, patch }: P) {
 
 function TranscriptsSection({ s, patch }: P) {
   const { data: engine, error } = useFetch(() => api.transcription(), [])
+  const reveal = useReveal(!!engine)
   if (error)
     return <p className="text-bad-text">Couldn't ask the app: {error}</p>
   if (!engine)
@@ -694,7 +697,7 @@ function TranscriptsSection({ s, patch }: P) {
   const chosen = engine.languages.find((l) => l.id === s.transcribeLanguage)
   const model = chosen ?? auto
   return (
-    <>
+    <div className={cn("flex flex-col gap-8", reveal)}>
       <Section title="After recording">
         <Toggle
           s={s}
@@ -770,7 +773,7 @@ function TranscriptsSection({ s, patch }: P) {
           files, and go up with it when it's uploaded.
         </p>
       </Section>
-    </>
+    </div>
   )
 }
 

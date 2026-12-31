@@ -95,7 +95,7 @@ function Shell() {
           {route.page === "settings" && (
             <SettingsPage section={route.section} />
           )}
-          {route.page === "welcome" && <WelcomePage />}
+          {route.page === "welcome" && <WelcomePage step={route.step} />}
           {route.page === "missing" && (
             <Empty className="glass">
               <EmptyHeader>

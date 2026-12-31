@@ -65,7 +65,7 @@ function emit() {
 
 // show draws the page for the address, which already changed from before.
 function show(before: Place, to: string, scroll: () => void, instant = false) {
-  if (before.pathname === to || instant) {
+  if (before.pathname === to || instant || samePage(before.pathname, to)) {
     shown = null
     emit()
     if (before.pathname !== to) scroll()
@@ -80,6 +80,13 @@ function show(before: Place, to: string, scroll: () => void, instant = false) {
     },
     sharedRecording(before.pathname, to)
   )
+}
+
+// Pages that animate their own sub-pages (the first-run steps) change
+// without a page transition between them.
+function samePage(from: string, to: string) {
+  const a = routeFor(from).page
+  return a === "welcome" && routeFor(to).page === a
 }
 
 // The recording whose picture moves: the one opened, or the one left.
@@ -185,7 +192,7 @@ export type Route =
   | { page: "library" }
   | { page: "recording"; id: string }
   | { page: "settings"; section: SettingsSection }
-  | { page: "welcome" }
+  | { page: "welcome"; step?: WelcomeStep }
   | { page: "missing" }
 
 export const settingsSections = [
@@ -201,10 +208,24 @@ export const settingsSections = [
 ] as const
 export type SettingsSection = (typeof settingsSections)[number]
 
+// The first-run steps, in order: /welcome/<step> opens one.
+export const welcomeSteps = [
+  "screen",
+  "microphone",
+  "camera",
+  "ffmpeg",
+  "shortcut",
+  "test",
+] as const
+export type WelcomeStep = (typeof welcomeSteps)[number]
+
 export function routeFor(path: string): Route {
   const p = path.replace(/\/+$/, "") || "/"
   if (p === "/") return { page: "library" }
   if (p === "/welcome") return { page: "welcome" }
+  const w = /^\/welcome\/([a-z]+)$/.exec(p)
+  if (w && (welcomeSteps as readonly string[]).includes(w[1]))
+    return { page: "welcome", step: w[1] as WelcomeStep }
   if (p === "/settings") return { page: "settings", section: "recording" }
   let m = /^\/settings\/([a-z-]+)$/.exec(p)
   if (m && (settingsSections as readonly string[]).includes(m[1]))

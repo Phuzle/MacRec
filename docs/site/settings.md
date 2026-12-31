@@ -154,4 +154,5 @@ Up to 0.4, the defaults were **⇧⌘R** and **⇧⌘P**. While MacRec ran, they
 - **Address**: the web UI's address on this Mac
 - **Permissions**: Screen Recording, Microphone and Camera, each with its state and a button to allow it or open System Settings
 - **Files**: **Show** opens the recordings folder, or the folder with logs and app data
-- **Help**: a link to these docs, and **First-run setup**, which opens the Welcome page again
+- **Help**: a link to these docs.
+- **Setup**: the first-run steps as a checklist, each marked done or to do. **Open** or **Do it** opens that step of the Welcome cards again; **Open the steps** starts at the first one left to do.

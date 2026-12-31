@@ -13,13 +13,17 @@ The first time MacRec opens, it shows the Welcome page in your browser, already 
 | --- | --- |
 | ![The Welcome page](images/welcome-light.png) | ![The Welcome page in dark mode](images/welcome-dark.png) |
 
-1. Allow **Screen Recording** and **Microphone**. Each step gets a tick as soon as macOS allows it. If Screen Recording is already on in System Settings but the step has no tick, quit MacRec and open it again.
-2. **Camera** is optional. Allow it only if you want the camera bubble.
-3. Check that ffmpeg was found. If not, run `brew install ffmpeg` and click **Check again**.
-4. Note your shortcut: **⌥⇧⌘R** starts and stops a recording. Click it to choose other keys.
-5. Click **Record a test**, if you like. It records 5 seconds of your screen, stops by itself and exports it. **Watch it** opens the result.
+Welcome shows one step at a time, on a card. The dots under it show where you are: a filled dot is a step that's done. **Back** and **Skip** move between steps, and you can click a dot to jump to it. A step that becomes done while you look at it gets a tick and moves on by itself.
 
-Click **Done**. MacRec keeps running in the menu bar. You can open this page again from Settings › About › First-run setup.
+1. **Screen Recording** and **Microphone**: click **Allow**. As soon as macOS allows it, the step moves on. If Screen Recording is already on in System Settings but the step has no tick, quit MacRec and open it again.
+2. **Camera** is optional. Allow it only if you want the camera bubble, or click **Skip**.
+3. **ffmpeg**: check that it was found. If not, run `brew install ffmpeg` and click **Check again**; the step moves on once it's found.
+4. **Your shortcut**: **⌥⇧⌘R** starts and stops a recording. Click it to choose other keys, then **Next**.
+5. **A test recording**, if you like: **Record a test** records 5 seconds of your screen, stops by itself and exports it. When it's saved, Welcome finishes by itself. **Skip and finish** finishes without one.
+
+When you finish, the MacRec mark draws itself and the library opens. MacRec keeps running in the menu bar. **Set up later** under the card leaves the steps for another time.
+
+You can come back to any step: Settings › About › Setup lists them with their state, and each one opens at its own address, such as `/welcome/ffmpeg`.
 
 ## 2. Record
 

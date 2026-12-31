@@ -58,7 +58,7 @@ GH_TOKEN=$(gh auth token -u shivamdevs) scripts/release.sh v0.1.0 --publish
 ## Features
 - Display / window / region capture at native Retina pixels, optional downscale (4K/1440p/1080p), 30/60 fps, HEVC or H.264 (hardware)
 - System audio + microphone as **separate tracks** (meeting-friendly), pause/resume, countdown, floating HUD hidden from the recording
-- Camera bubble (included in display/region captures), global hotkeys (⌘⇧R / ⌘⇧P by default; change them in Settings → Shortcuts)
+- Camera bubble (included in display/region captures), global hotkeys (⌥⇧⌘R / ⌥⇧⌘P by default; change them in Settings → Shortcuts)
 - Crash-safe fragmented recording; cursor + click sidecar (`cursor.json`)
 - **Auto-zoom**: smooth click-driven zoom that follows the cursor, click ripple, constant-frame-rate render (CoreImage, GPU). Dev check: `MacRec --render-zoom raw.mov cursor.json out.mov`
 - **Echo cancellation** (no headphones): GCC-PHAT delay detection + partitioned-block adaptive filter against the system-audio track; auto-skipped when no echo is found. Dev checks: `MacRec --aec-selftest <dir>`

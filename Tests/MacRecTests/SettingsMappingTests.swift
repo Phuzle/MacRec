@@ -38,8 +38,8 @@ import AppKit
         #expect(o["exportProfile"] == .string("share"))
         #expect(o["afterUpload"] == .string("keep"))
         #expect(o["captureMode"] == .string("display"))
-        #expect(o["shortcutRecord"] == .string("cmd+shift+r"))
-        #expect(o["shortcutPause"] == .string("cmd+shift+p"))
+        #expect(o["shortcutRecord"] == .string("cmd+shift+opt+r"))
+        #expect(o["shortcutPause"] == .string("cmd+shift+opt+p"))
         #expect(o["rnnoiseEnabled"] == .bool(false))
         #expect(o["onboarded"] == .bool(false))
         #expect(o["transcribe"] == .bool(true), "transcripts are on until turned off")
@@ -85,7 +85,7 @@ import AppKit
         ("captureMode", .string("screen")), ("afterUpload", .string("Keep everything on this Mac")),
         ("copyLinkFrom", .string("none")), ("s3PresignHours", .number(0)), ("s3PresignHours", .number(169)),
         ("shortcutRecord", .string("r")), ("shortcutRecord", .string("shift+r")), ("shortcutRecord", .string("cmd+shift+")),
-        ("shortcutPause", .string("cmd+shift+r")), ("recordingsFolder", .string("Movies")), ("showCursor", .string("yes")),
+        ("shortcutPause", .string("cmd+shift+opt+r")), ("recordingsFolder", .string("Movies")), ("showCursor", .string("yes")),
         ("micDeviceId", .number(3)), ("rnnoiseModelPath", .string("model.rnnn")),
         ("deleteRawAfterDays", .number(0)), ("deleteRawAfterDays", .number(366)), ("deleteRawAfterDays", .number(1.5)),
     ])
@@ -146,7 +146,7 @@ import AppKit
         for k in ["micDeviceId", "rnnoiseEnabled", "shortcutRecord", "shortcutPause"] { o.removeValue(forKey: k) }
         let s = try JSONDecoder().decode(AppSettings.self, from: JSONSerialization.data(withJSONObject: o))
         #expect(s.rnnoiseEnabled == false)
-        #expect(s.recordShortcut.string == "cmd+shift+r")
+        #expect(s.recordShortcut.string == "cmd+shift+opt+r")
     }
 }
 
@@ -171,6 +171,6 @@ import AppKit
         #expect(Shortcut("cmd+/")?.menuKeyEquivalent == "/")
         // Settings with no shortcut saved use the defaults the menu used to hard-code.
         let d = AppSettings()
-        #expect(d.recordShortcut.display == "⇧⌘R" && d.pauseShortcut.display == "⇧⌘P")
+        #expect(d.recordShortcut.display == "⌥⇧⌘R" && d.pauseShortcut.display == "⌥⇧⌘P")
     }
 }

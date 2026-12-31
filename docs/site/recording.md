@@ -26,7 +26,7 @@ The first items change with what MacRec is doing:
 
 | When | Items |
 | --- | --- |
-| Ready | **Record Display**, **Record Window** (a list of open windows) and **Record Region…**. The item for your default mode shows your record shortcut (**⌘⇧R** unless you changed it). |
+| Ready | **Record Display**, **Record Window** (a list of open windows) and **Record Region…**. The item for your default mode shows your record shortcut (**⌥⇧⌘R** unless you changed it). |
 | Counting down | **Starting in 3…** and **Cancel** |
 | Recording | **Stop**, with the time, and **Pause** or **Resume** |
 | Saving | **Saving the recording…** |
@@ -70,14 +70,14 @@ If something stops MacRec from recording, the menu says so in a grey line with a
 
 | Shortcut | What it does |
 | --- | --- |
-| **⌘⇧R** | Start recording, or stop. During the countdown, cancel. |
-| **⌘⇧P** | Pause, or resume |
+| **⌥⇧⌘R** | Start recording, or stop. During the countdown, cancel. |
+| **⌥⇧⌘P** | Pause, or resume |
 | **⌘1**, **⌘2**, **⌘3** | Display, Window or Region (while the panel is open) |
 | **⌘O** | Open MacRec (while the panel or the menu is open) |
 | **⌘,** | Settings (while the panel or the menu is open) |
 | **⌘Q** | Quit MacRec (while the right-click menu is open) |
 
-**⌘⇧R** and **⌘⇧P** work in any app. Change them in [Settings › Shortcuts](settings.md#shortcuts); the menu and the HUD's tooltips then show your keys. **⌘⇧R** starts the mode chosen under **Record** in [Settings › Recording](settings.md#recording).
+**⌥⇧⌘R** and **⌥⇧⌘P** work in any app. Change them in [Settings › Shortcuts](settings.md#shortcuts); the menu and the HUD's tooltips then show your keys. **⌥⇧⌘R** starts the mode chosen under **Record** in [Settings › Recording](settings.md#recording).
 
 ## What to record
 
@@ -93,7 +93,7 @@ You can also start a recording with **New recording** in the library. It records
 
 ## Countdown
 
-After you start, a 3-second countdown runs in the HUD, so you can get ready. Press **⌘⇧R**, or click the cross in the HUD, to cancel. Set it from none to 10 seconds in [Settings › Recording](settings.md#recording).
+After you start, a 3-second countdown runs in the HUD, so you can get ready. Press **⌥⇧⌘R**, or click the cross in the HUD, to cancel. Set it from none to 10 seconds in [Settings › Recording](settings.md#recording).
 
 ## The HUD
 
@@ -129,7 +129,7 @@ Record doesn't start when there isn't room to finish a recording. When you aren'
 
 ## Pause
 
-Press **⌘⇧P**, or click pause in the HUD or **Pause** in the menu. The paused part is left out of the video, so there is no gap. Press it again to resume.
+Press **⌥⇧⌘P**, or click pause in the HUD or **Pause** in the menu. The paused part is left out of the video, so there is no gap. Press it again to resume.
 
 ## Camera bubble
 
